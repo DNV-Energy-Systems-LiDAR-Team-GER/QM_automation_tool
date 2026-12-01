@@ -2,7 +2,7 @@ import sys
 
 from PyQt6.QtWidgets import QApplication
 
-from qm_automation_tool.main_window import MainWindow
+from qm_automation_tool.ui.main_window import MainWindow
 
 
 def run() -> int:
