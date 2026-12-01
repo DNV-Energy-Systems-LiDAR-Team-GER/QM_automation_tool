@@ -1,1 +1,0 @@
-print("Hello QM Tool")
