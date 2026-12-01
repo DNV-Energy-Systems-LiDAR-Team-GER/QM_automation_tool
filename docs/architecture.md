@@ -4,7 +4,9 @@ The project uses a small modular Python package:
 
 - `src/main.py` starts the PyQt6 application.
 - `src/qm_automation_tool/ui/` contains PyQt6 windows and widgets.
-- `src/qm_automation_tool/services/` will coordinate discovery, validation,
+- `src/qm_automation_tool/services/project_discovery.py` scans only the
+  immediate child directories of a selected source root and caches that list.
+- `src/qm_automation_tool/services/` will later coordinate discovery, validation,
   packaging, copying, and status reporting.
 - `src/qm_automation_tool/models/` will hold project and result domain types.
 - `src/qm_automation_tool/storage/` will contain local SQLite persistence.
