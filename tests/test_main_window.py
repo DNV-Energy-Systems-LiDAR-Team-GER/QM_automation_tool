@@ -59,3 +59,46 @@ def test_browse_selects_directory(app, tmp_path, monkeypatch):
     assert window.project_list.item(0).text() == "Project One"
 
     window.close()
+
+
+def test_single_project_selection(app, tmp_path):
+    (tmp_path / "Project A").mkdir()
+    (tmp_path / "Project B").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+
+    window.project_list.item(0).setSelected(True)
+
+    assert window.selection_label.text() == "Selected projects: 1"
+    assert window.selected_names_label.text() == "Project A"
+
+    window.close()
+
+
+def test_multiple_project_selection(app, tmp_path):
+    (tmp_path / "Project A").mkdir()
+    (tmp_path / "Project B").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+
+    window.project_list.item(0).setSelected(True)
+    window.project_list.item(1).setSelected(True)
+
+    assert window.selection_label.text() == "Selected projects: 2"
+    assert window.selected_names_label.text() == "Project A\nProject B"
+
+    window.close()
+
+
+def test_clear_project_selection(app, tmp_path):
+    (tmp_path / "Project A").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    window.project_list.clearSelection()
+
+    assert window.selection_label.text() == "Selected projects: 0"
+    assert window.selected_names_label.text() == "No projects selected."
+
+    window.close()

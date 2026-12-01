@@ -37,7 +37,15 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(QLabel("Discovered projects"))
         self.project_list = QListWidget()
+        self.project_list.setSelectionMode(
+            QListWidget.SelectionMode.ExtendedSelection
+        )
         layout.addWidget(self.project_list)
+
+        self.selection_label = QLabel("Selected projects: 0")
+        layout.addWidget(self.selection_label)
+        self.selected_names_label = QLabel("No projects selected.")
+        layout.addWidget(self.selected_names_label)
 
         self.status_label = QLabel("Select a source project root.")
         layout.addWidget(self.status_label)
@@ -47,6 +55,9 @@ class MainWindow(QMainWindow):
         self.browse_button.clicked.connect(self.browse_source_folder)
         self.refresh_button.clicked.connect(self.refresh_project_folders)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
+        self.project_list.itemSelectionChanged.connect(
+            self.update_selection_summary
+        )
 
     def browse_source_folder(self) -> None:
         selected = QFileDialog.getExistingDirectory(
@@ -78,4 +89,17 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Found {len(projects)} project folder(s).")
         else:
             self.status_label.setText("No project folders found.")
+        self.update_selection_summary()
         return projects
+
+    def update_selection_summary(self) -> None:
+        selected_items = self.project_list.selectedItems()
+        names = [item.text() for item in selected_items]
+
+        self.selection_label.setText(
+            f"Selected projects: {len(selected_items)}"
+        )
+        if names:
+            self.selected_names_label.setText("\n".join(names))
+        else:
+            self.selected_names_label.setText("No projects selected.")
