@@ -16,6 +16,7 @@ from qm_automation_tool.services.project_discovery import ProjectDiscovery
 from qm_automation_tool.services.project_validation import ProjectStructureValidator
 from qm_automation_tool.services.pm_validation import PmFolderValidator
 from qm_automation_tool.services.report_detection import ReportDetectionService
+from qm_automation_tool.services.report_name import ReportNameService
 
 
 class MainWindow(QMainWindow):
@@ -28,6 +29,7 @@ class MainWindow(QMainWindow):
         self.validator = ProjectStructureValidator()
         self.pm_validator = PmFolderValidator()
         self.report_detector = ReportDetectionService()
+        self.report_name_service = ReportNameService()
         self.selected_project_names: set[str] = set()
 
         central_widget = QWidget()
@@ -211,10 +213,28 @@ class MainWindow(QMainWindow):
                     f"Success: {result.project_name} - "
                     f"Report files found: {report_names}"
                 )
+                name_result = self.report_name_service.determine(
+                    report_result.report_files
+                )
+                if name_result.status == "Success":
+                    lines.append(
+                        f"Success: {result.project_name} - "
+                        f"Report name determined: {name_result.report_name}"
+                    )
+                else:
+                    candidate_names = ", ".join(name_result.candidates)
+                    lines.append(
+                        f"Warning: {result.project_name} - "
+                        f"Multiple candidate names found: {candidate_names}"
+                    )
             elif report_result.status == "Warning":
                 lines.append(
                     f"Warning: {result.project_name} - "
                     "No PDF or DOCX report files found"
+                )
+                lines.append(
+                    f"Warning: {result.project_name} - "
+                    "No report name could be determined"
                 )
             else:
                 lines.append(

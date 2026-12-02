@@ -17,6 +17,8 @@ The project uses a small modular Python package:
 - `src/qm_automation_tool/services/report_detection.py` locates `07_Reports`
   with case-insensitive matching and detects PDF/DOCX report filenames within
   it.
+- `src/qm_automation_tool/services/report_name.py` determines a report name from
+  detected PDF/DOCX basenames, preferring one shared by both formats.
 - PM validation runs only after structural validation succeeds. It uses a
   separate `PmFolderValidator` service to locate `01_PM` and search recursively
   within it for `.msg` files. Missing MSG files produce a warning; they do not

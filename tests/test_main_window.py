@@ -278,4 +278,26 @@ def test_validate_selected_project_displays_report_files(app, tmp_path):
     assert "Report files found: Validation Report.docx, Validation Report.pdf" in (
         window.validation_label.text()
     )
+    assert "Report name determined: Validation Report" in (
+        window.validation_label.text()
+    )
+    window.close()
+
+
+def test_validate_selected_project_displays_no_report_name(app, tmp_path):
+    project = tmp_path / "Project A"
+    (project / "01_PM").mkdir(parents=True)
+    (project / "06_Work").mkdir()
+    (project / "07_Reports").mkdir()
+
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    window.validate_selected_projects()
+
+    assert (
+        "Warning: Project A - No report name could be determined"
+        in window.validation_label.text()
+    )
     window.close()
