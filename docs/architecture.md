@@ -19,6 +19,10 @@ The project uses a small modular Python package:
   it.
 - `src/qm_automation_tool/services/report_name.py` determines a report name from
   detected PDF/DOCX basenames, preferring one shared by both formats.
+- `src/qm_automation_tool/services/qm_destination_lookup.py` performs a
+  read-only, first-level scan of the configured QM root for exact
+  case-insensitive folder-name matches to a report name. The UI presents this
+  as an investigation utility; it does not create, copy, or modify QM folders.
 - PM validation runs only after structural validation succeeds. It uses a
   separate `PmFolderValidator` service to locate `01_PM` and search recursively
   within it for `.msg` files. Missing MSG files produce a warning; they do not

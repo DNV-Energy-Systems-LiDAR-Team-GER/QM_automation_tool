@@ -2,6 +2,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import (
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -17,6 +18,10 @@ from qm_automation_tool.services.project_validation import ProjectStructureValid
 from qm_automation_tool.services.pm_validation import PmFolderValidator
 from qm_automation_tool.services.report_detection import ReportDetectionService
 from qm_automation_tool.services.report_name import ReportNameService
+from qm_automation_tool.services.qm_destination_lookup import (
+    DEFAULT_QM_ROOT,
+    QmDestinationLookupService,
+)
 
 
 class MainWindow(QMainWindow):
@@ -30,6 +35,7 @@ class MainWindow(QMainWindow):
         self.pm_validator = PmFolderValidator()
         self.report_detector = ReportDetectionService()
         self.report_name_service = ReportNameService()
+        self.qm_destination_lookup = QmDestinationLookupService()
         self.selected_project_names: set[str] = set()
 
         central_widget = QWidget()
@@ -43,6 +49,23 @@ class MainWindow(QMainWindow):
         self.refresh_button = QPushButton("Refresh")
         layout.addWidget(self.browse_button)
         layout.addWidget(self.refresh_button)
+
+        layout.addWidget(QLabel("QM server root"))
+        qm_root_layout = QHBoxLayout()
+        self.qm_root_edit = QLineEdit(DEFAULT_QM_ROOT)
+        self.qm_root_browse_button = QPushButton("Browse")
+        qm_root_layout.addWidget(self.qm_root_edit)
+        qm_root_layout.addWidget(self.qm_root_browse_button)
+        layout.addLayout(qm_root_layout)
+
+        layout.addWidget(QLabel("Report name to investigate"))
+        self.qm_report_name_edit = QLineEdit()
+        self.qm_report_name_edit.setPlaceholderText("Enter an exact report name")
+        layout.addWidget(self.qm_report_name_edit)
+        self.qm_lookup_button = QPushButton("Investigate QM Destination")
+        layout.addWidget(self.qm_lookup_button)
+        self.qm_lookup_result_label = QLabel("QM lookup has not been run.")
+        layout.addWidget(self.qm_lookup_result_label)
 
         self.validate_button = QPushButton("Validate Selected")
         layout.addWidget(self.validate_button)
@@ -74,6 +97,8 @@ class MainWindow(QMainWindow):
 
         self.browse_button.clicked.connect(self.browse_source_folder)
         self.refresh_button.clicked.connect(self.refresh_project_folders)
+        self.qm_root_browse_button.clicked.connect(self.browse_qm_root)
+        self.qm_lookup_button.clicked.connect(self.investigate_qm_destination)
         self.validate_button.clicked.connect(self.validate_selected_projects)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
         self.search_field.textChanged.connect(self.filter_project_folders)
@@ -90,6 +115,25 @@ class MainWindow(QMainWindow):
         if selected:
             self.source_path_edit.setText(selected)
             self.refresh_project_folders()
+
+    def browse_qm_root(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Select QM Server Root",
+            self.qm_root_edit.text(),
+        )
+        if selected:
+            self.qm_root_edit.setText(selected)
+
+    def investigate_qm_destination(self):
+        result = self.qm_destination_lookup.lookup(
+            self.qm_root_edit.text().strip(),
+            self.qm_report_name_edit.text(),
+        )
+        self.qm_lookup_result_label.setText(
+            f"{result.status}: {result.message}"
+        )
+        return result
 
     def set_source_folder(self, folder: str | Path) -> list[str]:
         self.source_path_edit.setText(str(folder))

@@ -27,6 +27,21 @@ def test_main_window_opens(app):
     window.close()
 
 
+def test_qm_lookup_button_displays_exact_match(app, tmp_path):
+    (tmp_path / "10496940-A-79-A").mkdir()
+    window = MainWindow()
+    window.qm_root_edit.setText(str(tmp_path))
+    window.qm_report_name_edit.setText("10496940-A-79-A")
+
+    result = window.investigate_qm_destination()
+
+    assert result.status == "Exact match"
+    assert window.qm_lookup_result_label.text() == (
+        "Exact match: Exact folder match found: 10496940-A-79-A"
+    )
+    window.close()
+
+
 def test_main_window_displays_project_folders(app, tmp_path):
     (tmp_path / "Project B").mkdir()
     (tmp_path / "Project A").mkdir()
