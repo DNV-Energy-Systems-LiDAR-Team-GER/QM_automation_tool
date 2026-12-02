@@ -213,9 +213,8 @@ def test_validate_selected_project_displays_success(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Success"
-    assert window.validation_label.text() == (
-        "Warning: Project A - No MSG file found"
-    )
+    assert "Warning: Project A - No MSG file found" in window.validation_label.text()
+    assert "Warning: Project A - No PDF or DOCX report files found" in window.validation_label.text()
     window.close()
 
 
@@ -232,10 +231,8 @@ def test_validate_selected_project_displays_missing_folders(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Error"
-    assert (
-        window.validation_label.text()
-        == "Error: Project A - missing 06_Work, 07_Reports"
-    )
+    assert "Error: Project A - missing 06_Work, 07_Reports" in window.validation_label.text()
+    assert "Error: Project A - Reports folder missing" in window.validation_label.text()
     window.close()
 
 
@@ -255,7 +252,30 @@ def test_validate_selected_project_displays_msg_success(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Success"
-    assert window.validation_label.text() == (
-        "Success: Project A - MSG file found (1)"
+    assert "Success: Project A - MSG file found (1)" in window.validation_label.text()
+    assert "Warning: Project A - No PDF or DOCX report files found" in window.validation_label.text()
+    window.close()
+
+
+def test_validate_selected_project_displays_report_files(app, tmp_path):
+    project = tmp_path / "Project A"
+    pm_folder = project / "01_PM"
+    pm_folder.mkdir(parents=True)
+    (pm_folder / "Validation.msg").write_text("test", encoding="utf-8")
+    (project / "06_Work").mkdir()
+    reports = project / "07_reports"
+    reports.mkdir()
+    (reports / "Validation Report.pdf").write_text("test", encoding="utf-8")
+    (reports / "Validation Report.docx").write_text("test", encoding="utf-8")
+
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    results = window.validate_selected_projects()
+
+    assert len(results) == 1
+    assert "Report files found: Validation Report.docx, Validation Report.pdf" in (
+        window.validation_label.text()
     )
     window.close()

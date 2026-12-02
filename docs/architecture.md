@@ -14,6 +14,9 @@ The project uses a small modular Python package:
 - `src/qm_automation_tool/services/project_validation.py` validates the three
   required first-level project folders with case-insensitive directory-name
   matching.
+- `src/qm_automation_tool/services/report_detection.py` locates `07_Reports`
+  with case-insensitive matching and detects PDF/DOCX report filenames within
+  it.
 - PM validation runs only after structural validation succeeds. It uses a
   separate `PmFolderValidator` service to locate `01_PM` and search recursively
   within it for `.msg` files. Missing MSG files produce a warning; they do not

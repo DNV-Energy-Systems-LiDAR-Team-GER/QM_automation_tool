@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 from qm_automation_tool.services.project_discovery import ProjectDiscovery
 from qm_automation_tool.services.project_validation import ProjectStructureValidator
 from qm_automation_tool.services.pm_validation import PmFolderValidator
+from qm_automation_tool.services.report_detection import ReportDetectionService
 
 
 class MainWindow(QMainWindow):
@@ -26,6 +27,7 @@ class MainWindow(QMainWindow):
         self.discovery = ProjectDiscovery()
         self.validator = ProjectStructureValidator()
         self.pm_validator = PmFolderValidator()
+        self.report_detector = ReportDetectionService()
         self.selected_project_names: set[str] = set()
 
         central_widget = QWidget()
@@ -182,10 +184,11 @@ class MainWindow(QMainWindow):
 
         lines = []
         for result in results:
+            project_path = source_root / result.project_name
+            report_result = self.report_detector.detect(project_path)
+
             if result.status == "Success":
-                pm_result = self.pm_validator.validate(
-                    source_root / result.project_name
-                )
+                pm_result = self.pm_validator.validate(project_path)
                 if pm_result.status == "Success":
                     lines.append(
                         f"Success: {result.project_name} - "
@@ -200,6 +203,23 @@ class MainWindow(QMainWindow):
                 missing = ", ".join(result.missing_folders)
                 lines.append(
                     f"Error: {result.project_name} - missing {missing}"
+                )
+
+            if report_result.status == "Success":
+                report_names = ", ".join(report_result.report_files)
+                lines.append(
+                    f"Success: {result.project_name} - "
+                    f"Report files found: {report_names}"
+                )
+            elif report_result.status == "Warning":
+                lines.append(
+                    f"Warning: {result.project_name} - "
+                    "No PDF or DOCX report files found"
+                )
+            else:
+                lines.append(
+                    f"Error: {result.project_name} - "
+                    "Reports folder missing"
                 )
 
         self.validation_label.setText("\n".join(lines))
