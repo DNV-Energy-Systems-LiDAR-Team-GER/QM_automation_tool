@@ -213,7 +213,9 @@ def test_validate_selected_project_displays_success(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Success"
-    assert window.validation_label.text() == "Success: Project A"
+    assert window.validation_label.text() == (
+        "Warning: Project A - No MSG file found"
+    )
     window.close()
 
 
@@ -233,5 +235,27 @@ def test_validate_selected_project_displays_missing_folders(app, tmp_path):
     assert (
         window.validation_label.text()
         == "Error: Project A - missing 06_Work, 07_Reports"
+    )
+    window.close()
+
+
+def test_validate_selected_project_displays_msg_success(app, tmp_path):
+    project = tmp_path / "Project A"
+    pm_folder = project / "01_pm"
+    pm_folder.mkdir(parents=True)
+    (pm_folder / "Validation.msg").write_text("test", encoding="utf-8")
+    (project / "06_work").mkdir()
+    (project / "07_reports").mkdir()
+
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    results = window.validate_selected_projects()
+
+    assert len(results) == 1
+    assert results[0].status == "Success"
+    assert window.validation_label.text() == (
+        "Success: Project A - MSG file found (1)"
     )
     window.close()

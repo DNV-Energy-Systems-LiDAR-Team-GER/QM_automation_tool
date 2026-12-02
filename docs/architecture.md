@@ -14,6 +14,12 @@ The project uses a small modular Python package:
 - `src/qm_automation_tool/services/project_validation.py` validates the three
   required first-level project folders with case-insensitive directory-name
   matching.
+- PM validation runs only after structural validation succeeds. It uses a
+  separate `PmFolderValidator` service to locate `01_PM` and search recursively
+  within it for `.msg` files. Missing MSG files produce a warning; they do not
+  convert project structure success into an error.
+- `src/qm_automation_tool/services/pm_validation.py` locates the PM folder with
+  case-insensitive matching and searches it for `.msg` files.
 - `src/qm_automation_tool/services/` will later coordinate discovery, validation,
   packaging, copying, and status reporting.
 - `src/qm_automation_tool/models/` will hold project and result domain types.

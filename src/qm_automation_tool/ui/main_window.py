@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 from qm_automation_tool.services.project_discovery import ProjectDiscovery
 from qm_automation_tool.services.project_validation import ProjectStructureValidator
+from qm_automation_tool.services.pm_validation import PmFolderValidator
 
 
 class MainWindow(QMainWindow):
@@ -24,6 +25,7 @@ class MainWindow(QMainWindow):
 
         self.discovery = ProjectDiscovery()
         self.validator = ProjectStructureValidator()
+        self.pm_validator = PmFolderValidator()
         self.selected_project_names: set[str] = set()
 
         central_widget = QWidget()
@@ -181,7 +183,19 @@ class MainWindow(QMainWindow):
         lines = []
         for result in results:
             if result.status == "Success":
-                lines.append(f"Success: {result.project_name}")
+                pm_result = self.pm_validator.validate(
+                    source_root / result.project_name
+                )
+                if pm_result.status == "Success":
+                    lines.append(
+                        f"Success: {result.project_name} - "
+                        f"MSG file found ({pm_result.msg_count})"
+                    )
+                else:
+                    lines.append(
+                        f"Warning: {result.project_name} - "
+                        "No MSG file found"
+                    )
             else:
                 missing = ", ".join(result.missing_folders)
                 lines.append(
