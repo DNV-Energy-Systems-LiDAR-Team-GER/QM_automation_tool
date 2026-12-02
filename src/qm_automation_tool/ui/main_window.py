@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 )
 
 from qm_automation_tool.services.project_discovery import ProjectDiscovery
+from qm_automation_tool.services.project_validation import ProjectStructureValidator
 
 
 class MainWindow(QMainWindow):
@@ -22,6 +23,7 @@ class MainWindow(QMainWindow):
         self.resize(800, 600)
 
         self.discovery = ProjectDiscovery()
+        self.validator = ProjectStructureValidator()
         self.selected_project_names: set[str] = set()
 
         central_widget = QWidget()
@@ -35,6 +37,9 @@ class MainWindow(QMainWindow):
         self.refresh_button = QPushButton("Refresh")
         layout.addWidget(self.browse_button)
         layout.addWidget(self.refresh_button)
+
+        self.validate_button = QPushButton("Validate Selected")
+        layout.addWidget(self.validate_button)
 
         layout.addWidget(QLabel("Search projects"))
         self.search_field = QLineEdit()
@@ -56,10 +61,14 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("Select a source project root.")
         layout.addWidget(self.status_label)
 
+        self.validation_label = QLabel("No projects validated.")
+        layout.addWidget(self.validation_label)
+
         self.setCentralWidget(central_widget)
 
         self.browse_button.clicked.connect(self.browse_source_folder)
         self.refresh_button.clicked.connect(self.refresh_project_folders)
+        self.validate_button.clicked.connect(self.validate_selected_projects)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
         self.search_field.textChanged.connect(self.filter_project_folders)
         self.project_list.itemSelectionChanged.connect(
@@ -154,3 +163,30 @@ class MainWindow(QMainWindow):
             self.selected_names_label.setText("\n".join(names))
         else:
             self.selected_names_label.setText("No projects selected.")
+
+    def validate_selected_projects(self) -> list:
+        if not self.selected_project_names:
+            self.validation_label.setText("No projects selected.")
+            return []
+
+        source_root = Path(self.source_path_edit.text().strip())
+        results = []
+        for project_name in sorted(
+            self.selected_project_names,
+            key=str.casefold,
+        ):
+            project_path = source_root / project_name
+            results.append(self.validator.validate(project_path))
+
+        lines = []
+        for result in results:
+            if result.status == "Success":
+                lines.append(f"Success: {result.project_name}")
+            else:
+                missing = ", ".join(result.missing_folders)
+                lines.append(
+                    f"Error: {result.project_name} - missing {missing}"
+                )
+
+        self.validation_label.setText("\n".join(lines))
+        return results

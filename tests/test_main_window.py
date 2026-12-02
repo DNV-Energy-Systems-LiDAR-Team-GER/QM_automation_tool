@@ -196,3 +196,42 @@ def test_search_does_not_rescan_filesystem(app, tmp_path, monkeypatch):
     assert window.project_list.count() == 1
     assert window.project_list.item(0).text() == "10496940_79_WLS7-3572_Vaisala"
     window.close()
+
+
+def test_validate_selected_project_displays_success(app, tmp_path):
+    project = tmp_path / "Project A"
+    project.mkdir()
+    (project / "01_pm").mkdir()
+    (project / "06_work").mkdir()
+    (project / "07_reports").mkdir()
+
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    results = window.validate_selected_projects()
+
+    assert len(results) == 1
+    assert results[0].status == "Success"
+    assert window.validation_label.text() == "Success: Project A"
+    window.close()
+
+
+def test_validate_selected_project_displays_missing_folders(app, tmp_path):
+    project = tmp_path / "Project A"
+    project.mkdir()
+    (project / "01_PM").mkdir()
+
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    results = window.validate_selected_projects()
+
+    assert len(results) == 1
+    assert results[0].status == "Error"
+    assert (
+        window.validation_label.text()
+        == "Error: Project A - missing 06_Work, 07_Reports"
+    )
+    window.close()

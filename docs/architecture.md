@@ -11,6 +11,9 @@ The project uses a small modular Python package:
   immediate child directories of a selected source root using `os.scandir`.
   It caches plain project-name strings so later operations do not perform
   filesystem enumeration.
+- `src/qm_automation_tool/services/project_validation.py` validates the three
+  required first-level project folders with case-insensitive directory-name
+  matching.
 - `src/qm_automation_tool/services/` will later coordinate discovery, validation,
   packaging, copying, and status reporting.
 - `src/qm_automation_tool/models/` will hold project and result domain types.
@@ -39,3 +42,6 @@ Filesystem scan design:
 - The UI project list is a filtered view of the cache. Selection state is
   maintained separately so filtering and clearing a search do not lose selected
   projects that are still present in the cache.
+- Structure validation is triggered only for selected projects. It examines
+  each selected project's direct child folders and does not scan project
+  subfolders or re-enumerate the project cache.
