@@ -24,6 +24,11 @@ from qm_automation_tool.services.qm_destination_lookup import (
     DEFAULT_QM_ROOT,
     QmDestinationLookupService,
 )
+from qm_automation_tool.services.work_zip import (
+    WorkZipCreationError,
+    WorkZipResult,
+    WorkZipService,
+)
 
 
 class MainWindow(QMainWindow):
@@ -38,6 +43,7 @@ class MainWindow(QMainWindow):
         self.report_detector = ReportDetectionService()
         self.report_name_service = ReportNameService()
         self.qm_destination_lookup = QmDestinationLookupService()
+        self.work_zip_service = WorkZipService()
         self.selected_project_names: set[str] = set()
 
         content_widget = QWidget()
@@ -58,6 +64,8 @@ class MainWindow(QMainWindow):
 
         self.validate_button = QPushButton("Validate Selected")
         source_layout.addWidget(self.validate_button)
+        self.create_work_zip_button = QPushButton("Create Work ZIP")
+        source_layout.addWidget(self.create_work_zip_button)
 
         source_layout.addWidget(QLabel("Search projects"))
         self.search_field = QLineEdit()
@@ -80,6 +88,10 @@ class MainWindow(QMainWindow):
         source_layout.addWidget(QLabel("Validation results"))
         self.validation_label = QLabel("No projects validated.")
         source_layout.addWidget(self.validation_label)
+        source_layout.addWidget(QLabel("Work ZIP results"))
+        self.work_zip_results_label = QLabel("No ZIP packages created.")
+        self.work_zip_results_label.setWordWrap(True)
+        source_layout.addWidget(self.work_zip_results_label)
         layout.addWidget(source_group)
 
         qm_group = QGroupBox("QM Destination Investigation")
@@ -125,6 +137,9 @@ class MainWindow(QMainWindow):
         self.qm_lookup_button.clicked.connect(self.investigate_qm_destination)
         self.qm_root_edit.textChanged.connect(self.invalidate_qm_folder_cache)
         self.validate_button.clicked.connect(self.validate_selected_projects)
+        self.create_work_zip_button.clicked.connect(
+            self.create_work_zips_for_selected
+        )
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
         self.search_field.textChanged.connect(self.filter_project_folders)
         self.project_list.itemSelectionChanged.connect(
@@ -337,3 +352,46 @@ class MainWindow(QMainWindow):
 
         self.validation_label.setText("\n".join(lines))
         return results
+
+    def create_work_zips_for_selected(self) -> list[WorkZipResult]:
+        validation_results = self.validate_selected_projects()
+        if not validation_results:
+            self.work_zip_results_label.setText(
+                "No ZIP packages created. Select projects and validate them first."
+            )
+            return []
+
+        source_root = Path(self.source_path_edit.text().strip())
+        zip_results: list[WorkZipResult] = []
+        messages: list[str] = []
+        for validation_result in validation_results:
+            if validation_result.status != "Success":
+                messages.append(
+                    f"ZIP not created for {validation_result.project_name}: "
+                    "project structure validation failed."
+                )
+                continue
+
+            project_path = source_root / validation_result.project_name
+            try:
+                zip_result = self.work_zip_service.create(project_path)
+            except WorkZipCreationError as error:
+                messages.append(
+                    f"ZIP creation failed for {validation_result.project_name}: "
+                    f"{error}"
+                )
+                continue
+
+            zip_results.append(zip_result)
+            messages.extend(
+                (
+                    f"ZIP created successfully: {zip_result.project_name}",
+                    f"ZIP path: {zip_result.zip_path}",
+                    f"ZIP size: {zip_result.size_bytes:,} bytes",
+                )
+            )
+
+        if not messages:
+            messages.append("No ZIP packages created.")
+        self.work_zip_results_label.setText("\n".join(messages))
+        return zip_results

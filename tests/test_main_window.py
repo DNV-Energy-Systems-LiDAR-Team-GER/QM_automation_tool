@@ -1,4 +1,5 @@
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,66 @@ def test_workflows_are_grouped_in_source_then_qm_order(app):
     )
     assert isinstance(window.centralWidget(), QScrollArea)
 
+    window.close()
+
+
+def test_create_work_zip_validates_selected_project_first(
+    app,
+    tmp_path,
+    monkeypatch,
+):
+    original_mkstemp = tempfile.mkstemp
+    monkeypatch.setattr(
+        tempfile,
+        "mkstemp",
+        lambda *args, **kwargs: original_mkstemp(*args, dir=tmp_path, **kwargs),
+    )
+    project = tmp_path / "Project A"
+    work = project / "06_work"
+    work.mkdir(parents=True)
+    (project / "01_PM").mkdir()
+    (project / "07_Reports").mkdir()
+    (work / "notes.txt").write_text("notes", encoding="utf-8")
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    results = window.create_work_zips_for_selected()
+
+    assert len(results) == 1
+    assert results[0].project_name == "Project A"
+    assert results[0].zip_path.is_file()
+    assert "ZIP created successfully: Project A" in (
+        window.work_zip_results_label.text()
+    )
+    assert "ZIP path:" in window.work_zip_results_label.text()
+    assert "ZIP size:" in window.work_zip_results_label.text()
+    window.close()
+
+
+def test_create_work_zip_skips_structurally_invalid_project(
+    app,
+    tmp_path,
+    monkeypatch,
+):
+    original_mkstemp = tempfile.mkstemp
+    monkeypatch.setattr(
+        tempfile,
+        "mkstemp",
+        lambda *args, **kwargs: original_mkstemp(*args, dir=tmp_path, **kwargs),
+    )
+    project = tmp_path / "Project A"
+    (project / "06_Work").mkdir(parents=True)
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    results = window.create_work_zips_for_selected()
+
+    assert results == []
+    assert "project structure validation failed" in (
+        window.work_zip_results_label.text()
+    )
     window.close()
 
 

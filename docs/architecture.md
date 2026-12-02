@@ -19,6 +19,9 @@ The project uses a small modular Python package:
   it.
 - `src/qm_automation_tool/services/report_name.py` determines a report name from
   detected PDF/DOCX basenames, preferring one shared by both formats.
+- `src/qm_automation_tool/services/work_zip.py` creates temporary local ZIP
+  archives from selected projects' `06_Work` contents. It streams files to the
+  archive and preserves relative paths without including the Work folder itself.
 - `src/qm_automation_tool/services/qm_destination_lookup.py` caches the names
   from a read-only, first-level scan of the configured QM root. Lookups use
   that cache, find exact case-insensitive folder-name matches, and offer fuzzy
@@ -84,3 +87,7 @@ they do not loosen folder lookup or select a suggested destination.
 
 This tolerance supports known historical naming inconsistencies while keeping
 the report identity, destination-folder match, and required file set controlled.
+
+Work ZIP creation is allowed only after the selected project's required folder
+structure passes validation. Archives are created locally in the system
+temporary directory; this feature does not create, copy, or modify QM data.
