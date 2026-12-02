@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog, QGroupBox, QScrollArea
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -23,6 +23,41 @@ def test_main_window_opens(app):
 
     assert window.isVisible()
     assert window.windowTitle() == "QM Automation Tool"
+
+    window.close()
+
+
+def test_workflows_are_grouped_in_source_then_qm_order(app):
+    window = MainWindow()
+    groups = window.findChildren(QGroupBox)
+
+    assert [group.title() for group in groups] == [
+        "Source Project Validation",
+        "QM Destination Investigation",
+    ]
+
+    source_group, qm_group = groups
+    source_layout = source_group.layout()
+    qm_layout = qm_group.layout()
+    assert source_layout.indexOf(window.validate_button) < source_layout.indexOf(
+        window.search_field
+    )
+    assert source_layout.indexOf(window.search_field) < source_layout.indexOf(
+        window.project_list
+    )
+    assert source_layout.indexOf(window.project_list) < source_layout.indexOf(
+        window.validation_label
+    )
+    assert qm_layout.indexOf(window.qm_cache_refresh_button) < qm_layout.indexOf(
+        window.qm_report_name_edit
+    )
+    assert qm_layout.indexOf(window.qm_report_name_edit) < qm_layout.indexOf(
+        window.qm_lookup_button
+    )
+    assert qm_layout.indexOf(window.qm_lookup_button) < qm_layout.indexOf(
+        window.qm_status_label
+    )
+    assert isinstance(window.centralWidget(), QScrollArea)
 
     window.close()
 

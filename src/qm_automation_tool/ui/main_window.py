@@ -3,12 +3,14 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
+    QGroupBox,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -28,7 +30,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("QM Automation Tool")
-        self.resize(800, 600)
+        self.resize(900, 750)
 
         self.discovery = ProjectDiscovery()
         self.validator = ProjectStructureValidator()
@@ -38,72 +40,83 @@ class MainWindow(QMainWindow):
         self.qm_destination_lookup = QmDestinationLookupService()
         self.selected_project_names: set[str] = set()
 
-        central_widget = QWidget()
-        layout = QVBoxLayout(central_widget)
+        content_widget = QWidget()
+        layout = QVBoxLayout(content_widget)
 
-        layout.addWidget(QLabel("Source project root"))
+        source_group = QGroupBox("Source Project Validation")
+        source_layout = QVBoxLayout(source_group)
+        source_layout.addWidget(QLabel("Source project root"))
         self.source_path_edit = QLineEdit()
-        layout.addWidget(self.source_path_edit)
+        source_layout.addWidget(self.source_path_edit)
 
         self.browse_button = QPushButton("Browse")
         self.refresh_button = QPushButton("Refresh")
-        layout.addWidget(self.browse_button)
-        layout.addWidget(self.refresh_button)
+        source_actions_layout = QHBoxLayout()
+        source_actions_layout.addWidget(self.browse_button)
+        source_actions_layout.addWidget(self.refresh_button)
+        source_layout.addLayout(source_actions_layout)
 
-        layout.addWidget(QLabel("QM server root"))
+        self.validate_button = QPushButton("Validate Selected")
+        source_layout.addWidget(self.validate_button)
+
+        source_layout.addWidget(QLabel("Search projects"))
+        self.search_field = QLineEdit()
+        self.search_field.setPlaceholderText("Search by project number or name")
+        source_layout.addWidget(self.search_field)
+
+        source_layout.addWidget(QLabel("Discovered projects"))
+        self.project_list = QListWidget()
+        self.project_list.setSelectionMode(
+            QListWidget.SelectionMode.ExtendedSelection
+        )
+        source_layout.addWidget(self.project_list)
+
+        self.selection_label = QLabel("Selected projects: 0")
+        source_layout.addWidget(self.selection_label)
+        self.selected_names_label = QLabel("No projects selected.")
+        source_layout.addWidget(self.selected_names_label)
+        self.status_label = QLabel("Select a source project root.")
+        source_layout.addWidget(self.status_label)
+        source_layout.addWidget(QLabel("Validation results"))
+        self.validation_label = QLabel("No projects validated.")
+        source_layout.addWidget(self.validation_label)
+        layout.addWidget(source_group)
+
+        qm_group = QGroupBox("QM Destination Investigation")
+        qm_layout = QVBoxLayout(qm_group)
+        qm_layout.addWidget(QLabel("QM server root"))
         qm_root_layout = QHBoxLayout()
         self.qm_root_edit = QLineEdit(DEFAULT_QM_ROOT)
         self.qm_root_browse_button = QPushButton("Browse")
         qm_root_layout.addWidget(self.qm_root_edit)
         qm_root_layout.addWidget(self.qm_root_browse_button)
-        layout.addLayout(qm_root_layout)
+        qm_layout.addLayout(qm_root_layout)
         self.qm_cache_refresh_button = QPushButton("Refresh QM Folder Cache")
-        layout.addWidget(self.qm_cache_refresh_button)
+        qm_layout.addWidget(self.qm_cache_refresh_button)
         self.qm_cache_status_label = QLabel("QM folder cache has not been loaded.")
-        layout.addWidget(self.qm_cache_status_label)
+        qm_layout.addWidget(self.qm_cache_status_label)
 
-        layout.addWidget(QLabel("Report name to investigate"))
+        qm_layout.addWidget(QLabel("Report name to investigate"))
         self.qm_report_name_edit = QLineEdit()
         self.qm_report_name_edit.setPlaceholderText("Enter an exact report name")
-        layout.addWidget(self.qm_report_name_edit)
+        qm_layout.addWidget(self.qm_report_name_edit)
         self.qm_lookup_button = QPushButton("Investigate QM Destination")
-        layout.addWidget(self.qm_lookup_button)
+        qm_layout.addWidget(self.qm_lookup_button)
+        qm_layout.addWidget(QLabel("QM investigation results"))
         self.qm_status_label = QLabel("QM Status: Not investigated")
         self.qm_matched_folder_label = QLabel("Matched Folder: None")
         self.qm_missing_files_label = QLabel("Missing Files: None")
         self.qm_similar_matches_label = QLabel("Similar Matches: None")
-        layout.addWidget(self.qm_status_label)
-        layout.addWidget(self.qm_matched_folder_label)
-        layout.addWidget(self.qm_missing_files_label)
-        layout.addWidget(self.qm_similar_matches_label)
+        qm_layout.addWidget(self.qm_status_label)
+        qm_layout.addWidget(self.qm_matched_folder_label)
+        qm_layout.addWidget(self.qm_missing_files_label)
+        qm_layout.addWidget(self.qm_similar_matches_label)
+        layout.addWidget(qm_group)
 
-        self.validate_button = QPushButton("Validate Selected")
-        layout.addWidget(self.validate_button)
-
-        layout.addWidget(QLabel("Search projects"))
-        self.search_field = QLineEdit()
-        self.search_field.setPlaceholderText("Search by project number or name")
-        layout.addWidget(self.search_field)
-
-        layout.addWidget(QLabel("Discovered projects"))
-        self.project_list = QListWidget()
-        self.project_list.setSelectionMode(
-            QListWidget.SelectionMode.ExtendedSelection
-        )
-        layout.addWidget(self.project_list)
-
-        self.selection_label = QLabel("Selected projects: 0")
-        layout.addWidget(self.selection_label)
-        self.selected_names_label = QLabel("No projects selected.")
-        layout.addWidget(self.selected_names_label)
-
-        self.status_label = QLabel("Select a source project root.")
-        layout.addWidget(self.status_label)
-
-        self.validation_label = QLabel("No projects validated.")
-        layout.addWidget(self.validation_label)
-
-        self.setCentralWidget(central_widget)
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setWidget(content_widget)
+        self.setCentralWidget(scroll_area)
 
         self.browse_button.clicked.connect(self.browse_source_folder)
         self.refresh_button.clicked.connect(self.refresh_project_folders)
