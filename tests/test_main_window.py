@@ -69,7 +69,7 @@ def test_qm_lookup_button_displays_missing_files(app, tmp_path):
         "QM Status: Backup Incomplete"
     )
     assert window.qm_missing_files_label.text() == (
-        f"Missing Files: {report_name}.docx, work.zip"
+        f"Missing Files: {report_name}*.docx, work.zip or 06_Work.zip"
     )
     window.close()
 

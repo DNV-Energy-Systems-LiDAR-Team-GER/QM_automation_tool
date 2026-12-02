@@ -19,23 +19,28 @@ def create_qm_folder(root, folder_name=REPORT_NAME, files=()):
 
 
 @pytest.mark.parametrize(
-    "missing_file",
+    ("existing_files", "missing_file"),
     [
-        f"{REPORT_NAME}.pdf",
-        f"{REPORT_NAME}.docx",
-        "work.zip",
+        (
+            (f"{REPORT_NAME}.docx", "work.zip"),
+            f"{REPORT_NAME}.pdf",
+        ),
+        (
+            (f"{REPORT_NAME}.pdf", "work.zip"),
+            f"{REPORT_NAME}*.docx",
+        ),
+        (
+            (f"{REPORT_NAME}.pdf", f"{REPORT_NAME}.docx"),
+            "work.zip or 06_Work.zip",
+        ),
     ],
 )
 def test_backup_incomplete_reports_each_missing_required_file(
     tmp_path,
+    existing_files,
     missing_file,
 ):
-    required = {
-        f"{REPORT_NAME}.pdf",
-        f"{REPORT_NAME}.docx",
-        "work.zip",
-    }
-    folder = create_qm_folder(tmp_path, files=required - {missing_file})
+    folder = create_qm_folder(tmp_path, files=existing_files)
     service = QmDestinationLookupService()
 
     scan_result = service.scan_root(tmp_path)
@@ -81,6 +86,93 @@ def test_backup_file_matching_is_case_insensitive(tmp_path):
     result = service.lookup(REPORT_NAME)
 
     assert result.status == "Already Backed Up"
+
+
+@pytest.mark.parametrize(
+    "docx_name",
+    [
+        f"{REPORT_NAME}.docx",
+        "10496940-A-79-AhmEsm.docx",
+        "10496940-A-79-AhmEsm_BScm.docx",
+        "10496940-A-79-A_v2.docx",
+        "10496940-a-79-a.docx",
+    ],
+)
+def test_docx_report_name_prefix_variations_are_accepted(
+    tmp_path,
+    docx_name,
+):
+    create_qm_folder(
+        tmp_path,
+        files=(
+            f"{REPORT_NAME}.pdf",
+            docx_name,
+            "work.zip",
+        ),
+    )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Already Backed Up"
+
+
+def test_unrelated_docx_does_not_match_report_name(tmp_path):
+    create_qm_folder(
+        tmp_path,
+        files=(
+            f"{REPORT_NAME}.pdf",
+            "completely_different_document.docx",
+            "work.zip",
+        ),
+    )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Backup Incomplete"
+    assert result.missing_files == (f"{REPORT_NAME}*.docx",)
+
+
+@pytest.mark.parametrize(
+    "zip_name",
+    ["work.zip", "06_Work.zip", "06_work.zip", "WORK.zip"],
+)
+def test_historical_zip_names_are_accepted(tmp_path, zip_name):
+    create_qm_folder(
+        tmp_path,
+        files=(
+            f"{REPORT_NAME}.pdf",
+            f"{REPORT_NAME}.docx",
+            zip_name,
+        ),
+    )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Already Backed Up"
+
+
+def test_pdf_match_remains_exact(tmp_path):
+    create_qm_folder(
+        tmp_path,
+        files=(
+            f"{REPORT_NAME}_v2.pdf",
+            f"{REPORT_NAME}.docx",
+            "work.zip",
+        ),
+    )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Backup Incomplete"
+    assert result.missing_files == (f"{REPORT_NAME}.pdf",)
 
 
 def test_folder_not_found(tmp_path):

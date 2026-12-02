@@ -25,8 +25,8 @@ The project uses a small modular Python package:
   suggestions (similarity cutoff 0.6) when no exact match exists. The cache is
   refreshed explicitly and invalidated when the configured root changes.
   Only a unique exact-match folder is inspected, and only its direct files are
-  checked for the expected PDF, DOCX, and `work.zip`. The investigation utility
-  never creates, copies, or modifies QM folders.
+  checked against the production naming rules below. The investigation
+  utility never creates, copies, or modifies QM folders.
 - PM validation runs only after structural validation succeeds. It uses a
   separate `PmFolderValidator` service to locate `01_PM` and search recursively
   within it for `.msg` files. Missing MSG files produce a warning; they do not
@@ -64,3 +64,23 @@ Filesystem scan design:
 - Structure validation is triggered only for selected projects. It examines
   each selected project's direct child folders and does not scan project
   subfolders or re-enumerate the project cache.
+
+## Observed Production Data Rules
+
+Historical QM folders contain naming variations, so backup-file checks tolerate
+documented variants rather than treating every historical folder as incomplete.
+These allowances apply only to filenames within an exact, matched destination;
+they do not loosen folder lookup or select a suggested destination.
+
+- DOCX is accepted when its extension is `.docx` and its filename starts with
+  the determined report name, using case-insensitive comparison. Historical
+  suffixes such as `AhmEsm`, `AhmEsm_BScm`, and `_v2` are accepted.
+- PDF matching remains strict: the filename must be exactly
+  `<ReportName>.pdf`, ignoring case.
+- ZIP matching accepts `work.zip` or `06_Work.zip`, ignoring case.
+- All three file checks remain required. Checks inspect direct files in the
+  exact matched folder only; similar folder names remain suggestions and are
+  never selected automatically.
+
+This tolerance supports known historical naming inconsistencies while keeping
+the report identity, destination-folder match, and required file set controlled.

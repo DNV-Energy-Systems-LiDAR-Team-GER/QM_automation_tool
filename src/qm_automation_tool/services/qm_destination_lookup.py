@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 DEFAULT_QM_ROOT = r"J:\_Daten_zu_erstellten_GLGH-Dokumenten_"
-REQUIRED_BACKUP_FILES = ("{report_name}.pdf", "{report_name}.docx", "work.zip")
+ACCEPTED_ZIP_NAMES = frozenset(("work.zip", "06_work.zip"))
 SIMILAR_MATCH_CUTOFF = 0.6
 
 
@@ -140,15 +140,23 @@ class QmDestinationLookupService:
                 message=f"Unable to inspect matched folder '{folder_path}': {error}",
             )
 
-        expected_files = tuple(
-            file_name.format(report_name=report_name)
-            for file_name in REQUIRED_BACKUP_FILES
+        report_prefix = report_name.casefold()
+        missing: list[str] = []
+        expected_pdf = f"{report_name}.pdf"
+        if expected_pdf.casefold() not in existing_files:
+            missing.append(expected_pdf)
+
+        has_report_docx = any(
+            file_name.startswith(report_prefix) and file_name.endswith(".docx")
+            for file_name in existing_files
         )
-        missing_files = tuple(
-            file_name
-            for file_name in expected_files
-            if file_name.casefold() not in existing_files
-        )
+        if not has_report_docx:
+            missing.append(f"{report_name}*.docx")
+
+        if not ACCEPTED_ZIP_NAMES.intersection(existing_files):
+            missing.append("work.zip or 06_Work.zip")
+
+        missing_files = tuple(missing)
         if missing_files:
             return QmDestinationLookupResult(
                 "Backup Incomplete",
