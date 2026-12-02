@@ -27,17 +27,69 @@ def test_main_window_opens(app):
     window.close()
 
 
-def test_qm_lookup_button_displays_exact_match(app, tmp_path):
-    (tmp_path / "10496940-A-79-A").mkdir()
+def test_qm_lookup_button_displays_backup_status(app, tmp_path):
+    report_name = "10496940-A-79-A"
+    matched_folder = tmp_path / report_name
+    matched_folder.mkdir()
+    (matched_folder / f"{report_name}.pdf").write_text("test", encoding="utf-8")
+    (matched_folder / f"{report_name}.docx").write_text("test", encoding="utf-8")
+    (matched_folder / "work.zip").write_text("test", encoding="utf-8")
     window = MainWindow()
     window.qm_root_edit.setText(str(tmp_path))
+    window.refresh_qm_folder_cache()
+    window.qm_report_name_edit.setText(report_name)
+
+    result = window.investigate_qm_destination()
+
+    assert result.status == "Already Backed Up"
+    assert window.qm_status_label.text().startswith(
+        "QM Status: Already Backed Up"
+    )
+    assert window.qm_matched_folder_label.text() == (
+        "Matched Folder: 10496940-A-79-A"
+    )
+    assert window.qm_missing_files_label.text() == "Missing Files: None"
+    assert window.qm_similar_matches_label.text() == "Similar Matches: None"
+    window.close()
+
+
+def test_qm_lookup_button_displays_missing_files(app, tmp_path):
+    report_name = "10496940-A-79-A"
+    matched_folder = tmp_path / report_name
+    matched_folder.mkdir()
+    (matched_folder / f"{report_name}.pdf").write_text("test", encoding="utf-8")
+    window = MainWindow()
+    window.qm_root_edit.setText(str(tmp_path))
+    window.refresh_qm_folder_cache()
+    window.qm_report_name_edit.setText(report_name)
+
+    window.investigate_qm_destination()
+
+    assert window.qm_status_label.text().startswith(
+        "QM Status: Backup Incomplete"
+    )
+    assert window.qm_missing_files_label.text() == (
+        f"Missing Files: {report_name}.docx, work.zip"
+    )
+    window.close()
+
+
+def test_qm_lookup_button_displays_similar_matches(app, tmp_path):
+    similar_folder = tmp_path / "10496940-A-79-B"
+    similar_folder.mkdir()
+    window = MainWindow()
+    window.qm_root_edit.setText(str(tmp_path))
+    window.refresh_qm_folder_cache()
     window.qm_report_name_edit.setText("10496940-A-79-A")
 
     result = window.investigate_qm_destination()
 
-    assert result.status == "Exact match"
-    assert window.qm_lookup_result_label.text() == (
-        "Exact match: Exact folder match found: 10496940-A-79-A"
+    assert result.status == "Possible Matches"
+    assert window.qm_status_label.text().startswith(
+        "QM Status: Possible Matches"
+    )
+    assert window.qm_similar_matches_label.text() == (
+        f"Similar Matches: {similar_folder.name}"
     )
     window.close()
 

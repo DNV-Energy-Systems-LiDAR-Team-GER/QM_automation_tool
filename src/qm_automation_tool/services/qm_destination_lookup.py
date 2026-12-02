@@ -1,67 +1,163 @@
+import difflib
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 
 DEFAULT_QM_ROOT = r"J:\_Daten_zu_erstellten_GLGH-Dokumenten_"
+REQUIRED_BACKUP_FILES = ("{report_name}.pdf", "{report_name}.docx", "work.zip")
+SIMILAR_MATCH_CUTOFF = 0.6
+
+
+@dataclass(frozen=True)
+class QmFolderScanResult:
+    status: str
+    folder_count: int
+    message: str
 
 
 @dataclass(frozen=True)
 class QmDestinationLookupResult:
     status: str
-    matches: tuple[str, ...]
-    message: str
+    matched_folders: tuple[str, ...] = ()
+    missing_files: tuple[str, ...] = ()
+    similar_matches: tuple[str, ...] = ()
+    message: str = ""
+
+    @property
+    def matched_folder(self) -> str | None:
+        if len(self.matched_folders) == 1:
+            return self.matched_folders[0]
+        return None
 
 
 class QmDestinationLookupService:
-    def lookup(
-        self,
-        qm_root: str | Path,
-        report_name: str,
-    ) -> QmDestinationLookupResult:
-        normalized_report_name = report_name.strip().casefold()
-        if not normalized_report_name:
-            return QmDestinationLookupResult(
-                "Error",
-                (),
-                "Enter a report name to investigate.",
-            )
+    def __init__(self) -> None:
+        self.qm_folder_names: tuple[str, ...] = ()
+        self.cached_qm_root: str | None = None
 
+    def invalidate_cache(self) -> None:
+        self.qm_folder_names = ()
+        self.cached_qm_root = None
+
+    def scan_root(self, qm_root: str | Path) -> QmFolderScanResult:
         root = Path(qm_root).expanduser()
         try:
             with os.scandir(root) as entries:
-                matches = tuple(
+                folder_names = tuple(
                     sorted(
                         (
                             entry.name
                             for entry in entries
                             if entry.is_dir(follow_symlinks=False)
-                            and entry.name.casefold() == normalized_report_name
                         ),
                         key=str.casefold,
                     )
                 )
-        except (FileNotFoundError, NotADirectoryError, PermissionError, OSError):
-            return QmDestinationLookupResult(
+        except OSError as error:
+            self.invalidate_cache()
+            return QmFolderScanResult(
                 "Error",
-                (),
-                f"Unable to scan QM root: {root}",
+                0,
+                f"Unable to scan QM root '{root}': {error}",
             )
 
-        if not matches:
+        self.qm_folder_names = folder_names
+        self.cached_qm_root = os.path.normcase(os.path.abspath(root))
+        return QmFolderScanResult(
+            "Success",
+            len(folder_names),
+            f"Cached {len(folder_names)} QM folder name(s).",
+        )
+
+    def lookup(self, report_name: str) -> QmDestinationLookupResult:
+        normalized_report_name = report_name.strip().casefold()
+        if not normalized_report_name:
             return QmDestinationLookupResult(
-                "No matches",
-                (),
-                f"No exact folder match found for '{report_name}'.",
+                "Error",
+                message="Enter a report name to investigate.",
             )
-        if len(matches) > 1:
+        if self.cached_qm_root is None:
             return QmDestinationLookupResult(
-                "Multiple matches",
-                matches,
-                f"Found {len(matches)} exact folder matches.",
+                "Error",
+                message="Refresh the QM folder cache before lookup.",
+            )
+
+        exact_matches = tuple(
+            folder_name
+            for folder_name in self.qm_folder_names
+            if folder_name.casefold() == normalized_report_name
+        )
+        if len(exact_matches) > 1:
+            return QmDestinationLookupResult(
+                "Multiple Exact Matches",
+                matched_folders=exact_matches,
+                message="Multiple exact folder matches found; no folder inspected.",
+            )
+        if len(exact_matches) == 1:
+            return self._inspect_exact_match(
+                exact_matches[0],
+                report_name.strip(),
+            )
+
+        similar_matches = tuple(
+            difflib.get_close_matches(
+                report_name.strip(),
+                self.qm_folder_names,
+                n=10,
+                cutoff=SIMILAR_MATCH_CUTOFF,
+            )
+        )
+        if similar_matches:
+            return QmDestinationLookupResult(
+                "Possible Matches",
+                similar_matches=similar_matches,
+                message="No exact folder match found; similar names are suggestions only.",
             )
         return QmDestinationLookupResult(
-            "Exact match",
-            matches,
-            f"Exact folder match found: {matches[0]}",
+            "Not Found",
+            message="No exact or similar QM folder matches found.",
+        )
+
+    def _inspect_exact_match(
+        self,
+        matched_folder: str,
+        report_name: str,
+    ) -> QmDestinationLookupResult:
+        assert self.cached_qm_root is not None
+        folder_path = Path(self.cached_qm_root) / matched_folder
+        try:
+            with os.scandir(folder_path) as entries:
+                existing_files = {
+                    entry.name.casefold()
+                    for entry in entries
+                    if entry.is_file(follow_symlinks=False)
+                }
+        except OSError as error:
+            return QmDestinationLookupResult(
+                "Error",
+                matched_folders=(matched_folder,),
+                message=f"Unable to inspect matched folder '{folder_path}': {error}",
+            )
+
+        expected_files = tuple(
+            file_name.format(report_name=report_name)
+            for file_name in REQUIRED_BACKUP_FILES
+        )
+        missing_files = tuple(
+            file_name
+            for file_name in expected_files
+            if file_name.casefold() not in existing_files
+        )
+        if missing_files:
+            return QmDestinationLookupResult(
+                "Backup Incomplete",
+                matched_folders=(matched_folder,),
+                missing_files=missing_files,
+                message="The matched folder is missing required backup files.",
+            )
+        return QmDestinationLookupResult(
+            "Already Backed Up",
+            matched_folders=(matched_folder,),
+            message="All required backup files are present.",
         )

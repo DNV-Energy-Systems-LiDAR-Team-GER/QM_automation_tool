@@ -1,38 +1,173 @@
+import os
+
+import pytest
+
 from qm_automation_tool.services.qm_destination_lookup import (
     QmDestinationLookupService,
 )
 
 
-def test_exact_first_level_folder_match(tmp_path):
-    (tmp_path / "10496940-A-79-A").mkdir()
-    (tmp_path / "unrelated").mkdir()
-    (tmp_path / "unrelated" / "Nested").mkdir()
+REPORT_NAME = "10496940-A-79-A"
 
-    result = QmDestinationLookupService().lookup(
+
+def create_qm_folder(root, folder_name=REPORT_NAME, files=()):
+    folder = root / folder_name
+    folder.mkdir()
+    for file_name in files:
+        (folder / file_name).write_text("test", encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize(
+    "missing_file",
+    [
+        f"{REPORT_NAME}.pdf",
+        f"{REPORT_NAME}.docx",
+        "work.zip",
+    ],
+)
+def test_backup_incomplete_reports_each_missing_required_file(
+    tmp_path,
+    missing_file,
+):
+    required = {
+        f"{REPORT_NAME}.pdf",
+        f"{REPORT_NAME}.docx",
+        "work.zip",
+    }
+    folder = create_qm_folder(tmp_path, files=required - {missing_file})
+    service = QmDestinationLookupService()
+
+    scan_result = service.scan_root(tmp_path)
+    result = service.lookup(REPORT_NAME)
+
+    assert scan_result.status == "Success"
+    assert result.status == "Backup Incomplete"
+    assert result.matched_folder == folder.name
+    assert result.missing_files == (missing_file,)
+
+
+def test_already_backed_up_when_all_required_files_exist(tmp_path):
+    folder = create_qm_folder(
         tmp_path,
-        "10496940-A-79-A",
+        files=(
+            f"{REPORT_NAME}.pdf",
+            f"{REPORT_NAME}.docx",
+            "work.zip",
+        ),
     )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
 
-    assert result.status == "Exact match"
-    assert result.matches == ("10496940-A-79-A",)
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Already Backed Up"
+    assert result.matched_folder == folder.name
+    assert result.missing_files == ()
 
 
-def test_no_folder_match(tmp_path):
-    (tmp_path / "10496940-A-79-B").mkdir()
-
-    result = QmDestinationLookupService().lookup(
+def test_backup_file_matching_is_case_insensitive(tmp_path):
+    create_qm_folder(
         tmp_path,
-        "10496940-A-79-A",
+        files=(
+            f"{REPORT_NAME}.PDF",
+            f"{REPORT_NAME}.Docx",
+            "WORK.ZIP",
+        ),
     )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
 
-    assert result.status == "No matches"
-    assert result.matches == ()
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Already Backed Up"
 
 
-def test_multiple_exact_matches_reported_for_case_variants(
+def test_folder_not_found(tmp_path):
+    (tmp_path / "Unrelated destination").mkdir()
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Not Found"
+    assert result.matched_folders == ()
+    assert result.missing_files == ()
+
+
+def test_similar_match_suggestions(tmp_path):
+    similar_folder = "10496940-A-79-B"
+    (tmp_path / similar_folder).mkdir()
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+
+    result = service.lookup(REPORT_NAME)
+
+    assert result.status == "Possible Matches"
+    assert result.matched_folders == ()
+    assert result.similar_matches == (similar_folder,)
+
+
+def test_qm_folder_names_are_cached_and_lookup_does_not_rescan_root(
     tmp_path,
     monkeypatch,
 ):
+    folder = create_qm_folder(
+        tmp_path,
+        files=(
+            f"{REPORT_NAME}.pdf",
+            f"{REPORT_NAME}.docx",
+            "work.zip",
+        ),
+    )
+    original_scandir = os.scandir
+    scanned_paths = []
+
+    def tracking_scandir(path):
+        scanned_paths.append(os.path.normcase(os.path.abspath(path)))
+        return original_scandir(path)
+
+    monkeypatch.setattr(
+        "qm_automation_tool.services.qm_destination_lookup.os.scandir",
+        tracking_scandir,
+    )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
+    scanned_paths.clear()
+
+    service.lookup(REPORT_NAME)
+    service.lookup("another-report")
+
+    assert scanned_paths == [os.path.normcase(os.path.abspath(folder))]
+
+
+def test_only_unique_exact_match_folder_is_inspected(tmp_path, monkeypatch):
+    folder = create_qm_folder(tmp_path)
+    original_scandir = os.scandir
+    scanned_paths = []
+
+    def tracking_scandir(path):
+        scanned_paths.append(os.path.normcase(os.path.abspath(path)))
+        return original_scandir(path)
+
+    monkeypatch.setattr(
+        "qm_automation_tool.services.qm_destination_lookup.os.scandir",
+        tracking_scandir,
+    )
+    service = QmDestinationLookupService()
+
+    service.scan_root(tmp_path)
+    assert scanned_paths == [os.path.normcase(os.path.abspath(tmp_path))]
+
+    service.lookup(REPORT_NAME)
+
+    assert scanned_paths == [
+        os.path.normcase(os.path.abspath(tmp_path)),
+        os.path.normcase(os.path.abspath(folder)),
+    ]
+
+
+def test_multiple_exact_matches_are_not_inspected(tmp_path, monkeypatch):
     import qm_automation_tool.services.qm_destination_lookup as lookup_module
 
     class FakeEntry:
@@ -49,33 +184,16 @@ def test_multiple_exact_matches_reported_for_case_variants(
         def __exit__(self, exc_type, exc_value, traceback):
             return False
 
-    monkeypatch.setattr(lookup_module.os, "scandir", lambda root: FakeScandir())
-
-    result = QmDestinationLookupService().lookup(tmp_path, "REPORT-A")
-
-    assert result.status == "Multiple matches"
-    assert result.matches == ("Report-A", "report-a")
-
-
-def test_invalid_qm_root_is_reported(tmp_path):
-    result = QmDestinationLookupService().lookup(
-        tmp_path / "missing",
-        "10496940-A-79-A",
+    monkeypatch.setattr(
+        lookup_module.os,
+        "scandir",
+        lambda root: FakeScandir(),
     )
+    service = QmDestinationLookupService()
+    service.scan_root(tmp_path)
 
-    assert result.status == "Error"
-    assert "Unable to scan QM root" in result.message
+    result = service.lookup("REPORT-A")
 
-
-def test_blank_report_name_is_rejected_without_scanning(tmp_path, monkeypatch):
-    import qm_automation_tool.services.qm_destination_lookup as lookup_module
-
-    def unexpected_scan(root):
-        raise AssertionError("blank report name should not scan the root")
-
-    monkeypatch.setattr(lookup_module.os, "scandir", unexpected_scan)
-
-    result = QmDestinationLookupService().lookup(tmp_path, "  ")
-
-    assert result.status == "Error"
-    assert "Enter a report name" in result.message
+    assert result.status == "Multiple Exact Matches"
+    assert result.matched_folders == ("Report-A", "report-a")
+    assert result.missing_files == ()

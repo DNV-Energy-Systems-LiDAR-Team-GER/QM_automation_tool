@@ -57,6 +57,10 @@ class MainWindow(QMainWindow):
         qm_root_layout.addWidget(self.qm_root_edit)
         qm_root_layout.addWidget(self.qm_root_browse_button)
         layout.addLayout(qm_root_layout)
+        self.qm_cache_refresh_button = QPushButton("Refresh QM Folder Cache")
+        layout.addWidget(self.qm_cache_refresh_button)
+        self.qm_cache_status_label = QLabel("QM folder cache has not been loaded.")
+        layout.addWidget(self.qm_cache_status_label)
 
         layout.addWidget(QLabel("Report name to investigate"))
         self.qm_report_name_edit = QLineEdit()
@@ -64,8 +68,14 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.qm_report_name_edit)
         self.qm_lookup_button = QPushButton("Investigate QM Destination")
         layout.addWidget(self.qm_lookup_button)
-        self.qm_lookup_result_label = QLabel("QM lookup has not been run.")
-        layout.addWidget(self.qm_lookup_result_label)
+        self.qm_status_label = QLabel("QM Status: Not investigated")
+        self.qm_matched_folder_label = QLabel("Matched Folder: None")
+        self.qm_missing_files_label = QLabel("Missing Files: None")
+        self.qm_similar_matches_label = QLabel("Similar Matches: None")
+        layout.addWidget(self.qm_status_label)
+        layout.addWidget(self.qm_matched_folder_label)
+        layout.addWidget(self.qm_missing_files_label)
+        layout.addWidget(self.qm_similar_matches_label)
 
         self.validate_button = QPushButton("Validate Selected")
         layout.addWidget(self.validate_button)
@@ -98,7 +108,9 @@ class MainWindow(QMainWindow):
         self.browse_button.clicked.connect(self.browse_source_folder)
         self.refresh_button.clicked.connect(self.refresh_project_folders)
         self.qm_root_browse_button.clicked.connect(self.browse_qm_root)
+        self.qm_cache_refresh_button.clicked.connect(self.refresh_qm_folder_cache)
         self.qm_lookup_button.clicked.connect(self.investigate_qm_destination)
+        self.qm_root_edit.textChanged.connect(self.invalidate_qm_folder_cache)
         self.validate_button.clicked.connect(self.validate_selected_projects)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
         self.search_field.textChanged.connect(self.filter_project_folders)
@@ -125,13 +137,37 @@ class MainWindow(QMainWindow):
         if selected:
             self.qm_root_edit.setText(selected)
 
+    def invalidate_qm_folder_cache(self) -> None:
+        self.qm_destination_lookup.invalidate_cache()
+        self.qm_cache_status_label.setText(
+            "QM root changed; refresh the folder cache."
+        )
+
+    def refresh_qm_folder_cache(self):
+        result = self.qm_destination_lookup.scan_root(
+            self.qm_root_edit.text().strip()
+        )
+        self.qm_cache_status_label.setText(result.message)
+        return result
+
     def investigate_qm_destination(self):
         result = self.qm_destination_lookup.lookup(
-            self.qm_root_edit.text().strip(),
             self.qm_report_name_edit.text(),
         )
-        self.qm_lookup_result_label.setText(
-            f"{result.status}: {result.message}"
+        self.qm_status_label.setText(
+            f"QM Status: {result.status} - {result.message}"
+        )
+        matched_folders = ", ".join(result.matched_folders) or "None"
+        missing_files = ", ".join(result.missing_files) or "None"
+        similar_matches = ", ".join(result.similar_matches) or "None"
+        self.qm_matched_folder_label.setText(
+            f"Matched Folder: {matched_folders}"
+        )
+        self.qm_missing_files_label.setText(
+            f"Missing Files: {missing_files}"
+        )
+        self.qm_similar_matches_label.setText(
+            f"Similar Matches: {similar_matches}"
         )
         return result
 

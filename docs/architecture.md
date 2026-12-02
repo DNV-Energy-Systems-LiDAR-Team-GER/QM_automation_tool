@@ -19,10 +19,14 @@ The project uses a small modular Python package:
   it.
 - `src/qm_automation_tool/services/report_name.py` determines a report name from
   detected PDF/DOCX basenames, preferring one shared by both formats.
-- `src/qm_automation_tool/services/qm_destination_lookup.py` performs a
-  read-only, first-level scan of the configured QM root for exact
-  case-insensitive folder-name matches to a report name. The UI presents this
-  as an investigation utility; it does not create, copy, or modify QM folders.
+- `src/qm_automation_tool/services/qm_destination_lookup.py` caches the names
+  from a read-only, first-level scan of the configured QM root. Lookups use
+  that cache, find exact case-insensitive folder-name matches, and offer fuzzy
+  suggestions (similarity cutoff 0.6) when no exact match exists. The cache is
+  refreshed explicitly and invalidated when the configured root changes.
+  Only a unique exact-match folder is inspected, and only its direct files are
+  checked for the expected PDF, DOCX, and `work.zip`. The investigation utility
+  never creates, copies, or modifies QM folders.
 - PM validation runs only after structural validation succeeds. It uses a
   separate `PmFolderValidator` service to locate `01_PM` and search recursively
   within it for `.msg` files. Missing MSG files produce a warning; they do not
