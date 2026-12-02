@@ -33,3 +33,9 @@ Filesystem scan design:
   call `os.scandir` or enumerate the project root.
 - Future validation must consume the cached project collection and must not
   re-enumerate the project root.
+- Project search filters `ProjectDiscovery.project_folders` by partial,
+  case-insensitive substring matching. It never invokes discovery or touches
+  the filesystem.
+- The UI project list is a filtered view of the cache. Selection state is
+  maintained separately so filtering and clearing a search do not lose selected
+  projects that are still present in the cache.

@@ -22,6 +22,7 @@ class MainWindow(QMainWindow):
         self.resize(800, 600)
 
         self.discovery = ProjectDiscovery()
+        self.selected_project_names: set[str] = set()
 
         central_widget = QWidget()
         layout = QVBoxLayout(central_widget)
@@ -34,6 +35,11 @@ class MainWindow(QMainWindow):
         self.refresh_button = QPushButton("Refresh")
         layout.addWidget(self.browse_button)
         layout.addWidget(self.refresh_button)
+
+        layout.addWidget(QLabel("Search projects"))
+        self.search_field = QLineEdit()
+        self.search_field.setPlaceholderText("Search by project number or name")
+        layout.addWidget(self.search_field)
 
         layout.addWidget(QLabel("Discovered projects"))
         self.project_list = QListWidget()
@@ -55,6 +61,7 @@ class MainWindow(QMainWindow):
         self.browse_button.clicked.connect(self.browse_source_folder)
         self.refresh_button.clicked.connect(self.refresh_project_folders)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
+        self.search_field.textChanged.connect(self.filter_project_folders)
         self.project_list.itemSelectionChanged.connect(
             self.update_selection_summary
         )
@@ -77,13 +84,15 @@ class MainWindow(QMainWindow):
         source_root = self.source_path_edit.text().strip()
         if not source_root:
             self.project_list.clear()
+            self.discovery.project_folders = []
+            self.selected_project_names.clear()
+            self.search_field.clear()
             self.status_label.setText("Enter or browse to a source project root.")
             return []
 
         projects = self.discovery.scan(source_root)
-        self.project_list.clear()
-        for project in projects:
-            QListWidgetItem(project, self.project_list)
+        self.selected_project_names.intersection_update(projects)
+        self.filter_project_folders(self.search_field.text())
 
         if projects:
             self.status_label.setText(f"Found {len(projects)} project folder(s).")
@@ -92,12 +101,54 @@ class MainWindow(QMainWindow):
         self.update_selection_summary()
         return projects
 
+    def filter_project_folders(self, search_text: str) -> None:
+        query = search_text.strip().casefold()
+        cached_projects = self.discovery.project_folders
+
+        if not query:
+            visible_projects = list(cached_projects)
+        else:
+            visible_projects = [
+                project
+                for project in cached_projects
+                if query in project.casefold()
+            ]
+
+        self._populate_project_list(visible_projects)
+        self.update_selection_summary()
+
+    def _populate_project_list(self, projects: list[str]) -> None:
+        self.project_list.blockSignals(True)
+        self.project_list.clear()
+        for project in projects:
+            item = QListWidgetItem(project)
+            self.project_list.addItem(item)
+            if project in self.selected_project_names:
+                item.setSelected(True)
+        self.project_list.blockSignals(False)
+
     def update_selection_summary(self) -> None:
-        selected_items = self.project_list.selectedItems()
-        names = [item.text() for item in selected_items]
+        visible_names = {
+            item.text(): item
+            for item in (
+                self.project_list.item(index)
+                for index in range(self.project_list.count())
+            )
+        }
+        for name, item in visible_names.items():
+            if item.isSelected():
+                self.selected_project_names.add(name)
+            else:
+                self.selected_project_names.discard(name)
+
+        names = [
+            project
+            for project in self.discovery.project_folders
+            if project in self.selected_project_names
+        ]
 
         self.selection_label.setText(
-            f"Selected projects: {len(selected_items)}"
+            f"Selected projects: {len(self.selected_project_names)}"
         )
         if names:
             self.selected_names_label.setText("\n".join(names))

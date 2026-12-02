@@ -102,3 +102,97 @@ def test_clear_project_selection(app, tmp_path):
     assert window.selected_names_label.text() == "No projects selected."
 
     window.close()
+
+
+def test_exact_project_search(app, tmp_path):
+    (tmp_path / "10496940_79_WLS7-3572_Vaisala").mkdir()
+    (tmp_path / "10496941_Project").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+
+    window.search_field.setText("10496940")
+
+    assert window.project_list.count() == 1
+    assert window.project_list.item(0).text() == "10496940_79_WLS7-3572_Vaisala"
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("wls7", "10496940_79_WLS7-3572_Vaisala"),
+        ("vaisala", "10496940_79_WLS7-3572_Vaisala"),
+        ("10496940", "10496940_79_WLS7-3572_Vaisala"),
+    ],
+)
+def test_partial_and_case_insensitive_project_search(app, tmp_path, query, expected):
+    (tmp_path / "10496940_79_WLS7-3572_Vaisala").mkdir()
+    (tmp_path / "10496941_Project").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+
+    window.search_field.setText(query)
+
+    assert window.project_list.count() == 1
+    assert window.project_list.item(0).text() == expected
+    window.close()
+
+
+def test_project_search_no_matches(app, tmp_path):
+    (tmp_path / "10496940_79_WLS7-3572_Vaisala").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+
+    window.search_field.setText("not-present")
+
+    assert window.project_list.count() == 0
+    window.close()
+
+
+def test_clear_search_restores_cached_projects(app, tmp_path):
+    (tmp_path / "Project A").mkdir()
+    (tmp_path / "Project B").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.search_field.setText("Project A")
+
+    assert window.project_list.count() == 1
+    window.search_field.clear()
+
+    assert window.project_list.count() == 2
+    window.close()
+
+
+def test_selection_preserved_across_project_search(app, tmp_path):
+    (tmp_path / "10496940_79_WLS7-3572_Vaisala").mkdir()
+    (tmp_path / "10496941_Project").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    window.search_field.setText("10496941")
+    assert window.project_list.count() == 1
+    assert window.selection_label.text() == "Selected projects: 1"
+    assert window.selected_names_label.text() == "10496940_79_WLS7-3572_Vaisala"
+
+    window.search_field.clear()
+    assert window.project_list.item(0).isSelected()
+    window.close()
+
+
+def test_search_does_not_rescan_filesystem(app, tmp_path, monkeypatch):
+    window = MainWindow()
+    window.discovery.project_folders = [
+        "10496940_79_WLS7-3572_Vaisala",
+        "10496941_Project",
+    ]
+
+    def unexpected_scan(*args, **kwargs):
+        raise AssertionError("search must not scan the filesystem")
+
+    monkeypatch.setattr(window.discovery, "scan", unexpected_scan)
+    window.search_field.setText("vaisala")
+
+    assert window.project_list.count() == 1
+    assert window.project_list.item(0).text() == "10496940_79_WLS7-3572_Vaisala"
+    window.close()
