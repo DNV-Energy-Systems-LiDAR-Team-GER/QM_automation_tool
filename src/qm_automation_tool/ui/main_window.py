@@ -69,11 +69,11 @@ class MainWindow(QMainWindow):
             self.source_path_edit.setText(selected)
             self.refresh_project_folders()
 
-    def set_source_folder(self, folder: str | Path) -> list[Path]:
+    def set_source_folder(self, folder: str | Path) -> list[str]:
         self.source_path_edit.setText(str(folder))
         return self.refresh_project_folders()
 
-    def refresh_project_folders(self) -> list[Path]:
+    def refresh_project_folders(self) -> list[str]:
         source_root = self.source_path_edit.text().strip()
         if not source_root:
             self.project_list.clear()
@@ -83,7 +83,7 @@ class MainWindow(QMainWindow):
         projects = self.discovery.scan(source_root)
         self.project_list.clear()
         for project in projects:
-            QListWidgetItem(project.name, self.project_list)
+            QListWidgetItem(project, self.project_list)
 
         if projects:
             self.status_label.setText(f"Found {len(projects)} project folder(s).")

@@ -36,7 +36,7 @@ def test_main_window_displays_project_folders(app, tmp_path):
     window = MainWindow()
     projects = window.set_source_folder(tmp_path)
 
-    assert [project.name for project in projects] == ["Nested", "Project A", "Project B"]
+    assert projects == ["Nested", "Project A", "Project B"]
     assert window.project_list.count() == 3
     assert window.project_list.item(0).text() == "Nested"
 

@@ -9,7 +9,7 @@ def test_scan_returns_only_first_level_directories(tmp_path):
 
     projects = ProjectDiscovery().scan(tmp_path)
 
-    assert [project.name for project in projects] == [
+    assert projects == [
         "10496940 Project",
         "10496941 Project",
     ]
@@ -30,3 +30,13 @@ def test_scan_missing_root_returns_empty_list(tmp_path):
     projects = ProjectDiscovery().scan(missing_root)
 
     assert projects == []
+
+
+def test_scan_returns_name_strings_for_many_first_level_folders(tmp_path):
+    for index in range(100):
+        (tmp_path / f"{index:05d} Project").mkdir()
+
+    projects = ProjectDiscovery().scan(tmp_path)
+
+    assert len(projects) == 100
+    assert all(isinstance(project, str) for project in projects)

@@ -8,7 +8,9 @@ The project uses a small modular Python package:
   extended multi-selection and updates a text summary whenever selection
   changes. Selection state remains UI-only.
 - `src/qm_automation_tool/services/project_discovery.py` scans only the
-  immediate child directories of a selected source root and caches that list.
+  immediate child directories of a selected source root using `os.scandir`.
+  It caches plain project-name strings so later operations do not perform
+  filesystem enumeration.
 - `src/qm_automation_tool/services/` will later coordinate discovery, validation,
   packaging, copying, and status reporting.
 - `src/qm_automation_tool/models/` will hold project and result domain types.
@@ -20,3 +22,14 @@ These boundaries keep filesystem, backup, and UI concerns separate while
 preserving a compact package layout. SQLite remains standard-library-based
 through Python's `sqlite3` module; no database implementation is included in
 the skeleton.
+
+Filesystem scan design:
+
+- Project-root scans occur only when the user refreshes or changes the source
+  path.
+- Each scan is first-level-only and does not inspect project subfolders.
+- `ProjectDiscovery.project_folders` is the cached project collection.
+- Future search functionality must filter this in-memory cache and must not
+  call `os.scandir` or enumerate the project root.
+- Future validation must consume the cached project collection and must not
+  re-enumerate the project root.
