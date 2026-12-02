@@ -70,3 +70,16 @@ def test_work_folder_lookup_is_case_insensitive(tmp_path):
 
     with zipfile.ZipFile(result.zip_path) as archive:
         assert archive.read("notes.txt") == b"notes"
+
+
+def test_create_reports_progress_for_files(tmp_path):
+    project = tmp_path / "Project A"
+    work = project / "06_Work"
+    work.mkdir(parents=True)
+    (work / "first.txt").write_text("one", encoding="utf-8")
+    (work / "second.txt").write_text("two", encoding="utf-8")
+    progress = []
+
+    WorkZipService().create(project, progress_callback=progress.append)
+
+    assert progress == [0, 1, 2]

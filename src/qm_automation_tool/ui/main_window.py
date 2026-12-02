@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -10,6 +12,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QPushButton,
+    QProgressBar,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -26,9 +29,161 @@ from qm_automation_tool.services.qm_destination_lookup import (
 )
 from qm_automation_tool.services.work_zip import (
     WorkZipCreationError,
-    WorkZipResult,
     WorkZipService,
 )
+
+
+def _validate_projects(
+    project_names: list[str],
+    source_root: Path,
+    validator: ProjectStructureValidator,
+    pm_validator: PmFolderValidator,
+    report_detector: ReportDetectionService,
+    report_name_service: ReportNameService,
+) -> tuple[list, list[str]]:
+    results = []
+    for project_name in sorted(project_names, key=str.casefold):
+        project_path = source_root / project_name
+        results.append(validator.validate(project_path))
+
+    lines = []
+    for result in results:
+        project_path = source_root / result.project_name
+        report_result = report_detector.detect(project_path)
+
+        if result.status == "Success":
+            pm_result = pm_validator.validate(project_path)
+            if pm_result.status == "Success":
+                lines.append(
+                    f"Success: {result.project_name} - "
+                    f"MSG file found ({pm_result.msg_count})"
+                )
+            else:
+                lines.append(
+                    f"Warning: {result.project_name} - No MSG file found"
+                )
+        else:
+            missing = ", ".join(result.missing_folders)
+            lines.append(
+                f"Error: {result.project_name} - missing {missing}"
+            )
+
+        if report_result.status == "Success":
+            report_names = ", ".join(report_result.report_files)
+            lines.append(
+                f"Success: {result.project_name} - "
+                f"Report files found: {report_names}"
+            )
+            name_result = report_name_service.determine(
+                report_result.report_files
+            )
+            if name_result.status == "Success":
+                lines.append(
+                    f"Success: {result.project_name} - "
+                    f"Report name determined: {name_result.report_name}"
+                )
+            else:
+                candidate_names = ", ".join(name_result.candidates)
+                lines.append(
+                    f"Warning: {result.project_name} - "
+                    f"Multiple candidate names found: {candidate_names}"
+                )
+        elif report_result.status == "Warning":
+            lines.append(
+                f"Warning: {result.project_name} - "
+                "No PDF or DOCX report files found"
+            )
+            lines.append(
+                f"Warning: {result.project_name} - "
+                "No report name could be determined"
+            )
+        else:
+            lines.append(
+                f"Error: {result.project_name} - Reports folder missing"
+            )
+
+    return results, lines
+
+
+class WorkZipWorker(QObject):
+    progress = pyqtSignal(str, int)
+    validation_completed = pyqtSignal(str)
+    completed = pyqtSignal(str)
+    failed = pyqtSignal(str)
+    finished = pyqtSignal()
+
+    def __init__(
+        self,
+        project_names: list[str],
+        source_root: Path,
+        validator: ProjectStructureValidator,
+        pm_validator: PmFolderValidator,
+        report_detector: ReportDetectionService,
+        report_name_service: ReportNameService,
+        zip_service: WorkZipService,
+    ) -> None:
+        super().__init__()
+        self.project_names = project_names
+        self.source_root = source_root
+        self.validator = validator
+        self.pm_validator = pm_validator
+        self.report_detector = report_detector
+        self.report_name_service = report_name_service
+        self.zip_service = zip_service
+
+    @pyqtSlot()
+    def run(self) -> None:
+        try:
+            validation_results, validation_lines = _validate_projects(
+                self.project_names,
+                self.source_root,
+                self.validator,
+                self.pm_validator,
+                self.report_detector,
+                self.report_name_service,
+            )
+            self.validation_completed.emit("\n".join(validation_lines))
+            messages: list[str] = []
+
+            if not validation_results:
+                messages.append("No ZIP packages created.")
+
+            for validation_result in validation_results:
+                if validation_result.status != "Success":
+                    messages.append(
+                        f"ZIP not created for {validation_result.project_name}: "
+                        "project structure validation failed."
+                    )
+                    continue
+
+                project_path = self.source_root / validation_result.project_name
+                try:
+                    zip_result = self.zip_service.create(
+                        project_path,
+                        progress_callback=lambda processed, name=validation_result.project_name: (
+                            self.progress.emit(name, processed)
+                        ),
+                    )
+                except WorkZipCreationError as error:
+                    messages.append(
+                        f"ZIP creation failed for "
+                        f"{validation_result.project_name}: {error}"
+                    )
+                    continue
+
+                messages.extend(
+                    (
+                        f"ZIP created successfully: {zip_result.project_name}",
+                        f"ZIP path: {zip_result.zip_path}",
+                        f"ZIP size: {zip_result.size_bytes:,} bytes",
+                    )
+                )
+
+            self.completed.emit("\n".join(messages))
+        except Exception as error:
+            self.failed.emit(f"ZIP creation failed: {error}")
+        finally:
+            self.finished.emit()
 
 
 class MainWindow(QMainWindow):
@@ -45,6 +200,9 @@ class MainWindow(QMainWindow):
         self.qm_destination_lookup = QmDestinationLookupService()
         self.work_zip_service = WorkZipService()
         self.selected_project_names: set[str] = set()
+        self._zip_operation_active = False
+        self._zip_thread: QThread | None = None
+        self._zip_worker: WorkZipWorker | None = None
 
         content_widget = QWidget()
         layout = QVBoxLayout(content_widget)
@@ -92,6 +250,10 @@ class MainWindow(QMainWindow):
         self.work_zip_results_label = QLabel("No ZIP packages created.")
         self.work_zip_results_label.setWordWrap(True)
         source_layout.addWidget(self.work_zip_results_label)
+        self.work_zip_progress = QProgressBar()
+        self.work_zip_progress.setRange(0, 0)
+        self.work_zip_progress.hide()
+        source_layout.addWidget(self.work_zip_progress)
         layout.addWidget(source_group)
 
         qm_group = QGroupBox("QM Destination Investigation")
@@ -284,114 +446,95 @@ class MainWindow(QMainWindow):
             return []
 
         source_root = Path(self.source_path_edit.text().strip())
-        results = []
-        for project_name in sorted(
-            self.selected_project_names,
-            key=str.casefold,
-        ):
-            project_path = source_root / project_name
-            results.append(self.validator.validate(project_path))
-
-        lines = []
-        for result in results:
-            project_path = source_root / result.project_name
-            report_result = self.report_detector.detect(project_path)
-
-            if result.status == "Success":
-                pm_result = self.pm_validator.validate(project_path)
-                if pm_result.status == "Success":
-                    lines.append(
-                        f"Success: {result.project_name} - "
-                        f"MSG file found ({pm_result.msg_count})"
-                    )
-                else:
-                    lines.append(
-                        f"Warning: {result.project_name} - "
-                        "No MSG file found"
-                    )
-            else:
-                missing = ", ".join(result.missing_folders)
-                lines.append(
-                    f"Error: {result.project_name} - missing {missing}"
-                )
-
-            if report_result.status == "Success":
-                report_names = ", ".join(report_result.report_files)
-                lines.append(
-                    f"Success: {result.project_name} - "
-                    f"Report files found: {report_names}"
-                )
-                name_result = self.report_name_service.determine(
-                    report_result.report_files
-                )
-                if name_result.status == "Success":
-                    lines.append(
-                        f"Success: {result.project_name} - "
-                        f"Report name determined: {name_result.report_name}"
-                    )
-                else:
-                    candidate_names = ", ".join(name_result.candidates)
-                    lines.append(
-                        f"Warning: {result.project_name} - "
-                        f"Multiple candidate names found: {candidate_names}"
-                    )
-            elif report_result.status == "Warning":
-                lines.append(
-                    f"Warning: {result.project_name} - "
-                    "No PDF or DOCX report files found"
-                )
-                lines.append(
-                    f"Warning: {result.project_name} - "
-                    "No report name could be determined"
-                )
-            else:
-                lines.append(
-                    f"Error: {result.project_name} - "
-                    "Reports folder missing"
-                )
+        results, lines = _validate_projects(
+            list(self.selected_project_names),
+            source_root,
+            self.validator,
+            self.pm_validator,
+            self.report_detector,
+            self.report_name_service,
+        )
 
         self.validation_label.setText("\n".join(lines))
         return results
 
-    def create_work_zips_for_selected(self) -> list[WorkZipResult]:
-        validation_results = self.validate_selected_projects()
-        if not validation_results:
+    def create_work_zips_for_selected(self) -> None:
+        if self._zip_operation_active:
+            return
+        if not self.selected_project_names:
+            self.validation_label.setText("No projects selected.")
             self.work_zip_results_label.setText(
                 "No ZIP packages created. Select projects and validate them first."
             )
-            return []
+            return
 
         source_root = Path(self.source_path_edit.text().strip())
-        zip_results: list[WorkZipResult] = []
-        messages: list[str] = []
-        for validation_result in validation_results:
-            if validation_result.status != "Success":
-                messages.append(
-                    f"ZIP not created for {validation_result.project_name}: "
-                    "project structure validation failed."
-                )
-                continue
+        self._zip_operation_active = True
+        self.create_work_zip_button.setEnabled(False)
+        self.validate_button.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.work_zip_progress.show()
+        self.status_label.setText("ZIP creation is running.")
+        self.work_zip_results_label.setText(
+            "Validating selected projects and preparing ZIP files..."
+        )
 
-            project_path = source_root / validation_result.project_name
-            try:
-                zip_result = self.work_zip_service.create(project_path)
-            except WorkZipCreationError as error:
-                messages.append(
-                    f"ZIP creation failed for {validation_result.project_name}: "
-                    f"{error}"
-                )
-                continue
+        thread = QThread(self)
+        worker = WorkZipWorker(
+            list(self.selected_project_names),
+            source_root,
+            self.validator,
+            self.pm_validator,
+            self.report_detector,
+            self.report_name_service,
+            self.work_zip_service,
+        )
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_work_zip_progress)
+        worker.validation_completed.connect(self.validation_label.setText)
+        worker.completed.connect(self._on_work_zip_completed)
+        worker.failed.connect(self._on_work_zip_failed)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._on_work_zip_thread_finished)
 
-            zip_results.append(zip_result)
-            messages.extend(
-                (
-                    f"ZIP created successfully: {zip_result.project_name}",
-                    f"ZIP path: {zip_result.zip_path}",
-                    f"ZIP size: {zip_result.size_bytes:,} bytes",
-                )
+        self._zip_thread = thread
+        self._zip_worker = worker
+        thread.start()
+
+    def _on_work_zip_progress(self, project_name: str, files_processed: int) -> None:
+        self.work_zip_results_label.setText(
+            f"Creating ZIP for {project_name}... "
+            f"{files_processed:,} file(s) processed"
+        )
+
+    def _on_work_zip_completed(self, message: str) -> None:
+        self.work_zip_results_label.setText(
+            message or "No ZIP packages created."
+        )
+
+    def _on_work_zip_failed(self, message: str) -> None:
+        self.work_zip_results_label.setText(message)
+
+    def _on_work_zip_thread_finished(self) -> None:
+        self._zip_operation_active = False
+        self._zip_worker = None
+        thread = self._zip_thread
+        self._zip_thread = None
+        self.create_work_zip_button.setEnabled(True)
+        self.validate_button.setEnabled(True)
+        self.refresh_button.setEnabled(True)
+        self.work_zip_progress.hide()
+        self.status_label.setText("ZIP operation finished.")
+        if thread is not None:
+            thread.deleteLater()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._zip_operation_active:
+            self.status_label.setText(
+                "ZIP creation is still running; wait for it to finish."
             )
-
-        if not messages:
-            messages.append("No ZIP packages created.")
-        self.work_zip_results_label.setText("\n".join(messages))
-        return zip_results
+            event.ignore()
+            return
+        super().closeEvent(event)

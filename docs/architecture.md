@@ -91,3 +91,26 @@ the report identity, destination-folder match, and required file set controlled.
 Work ZIP creation is allowed only after the selected project's required folder
 structure passes validation. Archives are created locally in the system
 temporary directory; this feature does not create, copy, or modify QM data.
+
+## Long Running Operations
+
+Work ZIP creation and its prerequisite project validation run in a background
+worker so slow network-drive enumeration, reads, and compression do not block
+the PyQt UI thread. ZIP files are written incrementally through `zipfile`;
+source file contents are not loaded entirely into memory.
+
+The worker reports the number of completed files as they are added to the
+archive and displays an indeterminate activity indicator. A total and
+percentage are not reported because determining them in advance would require
+an additional traversal of the network folder. While the worker is active, the
+Create Work ZIP, Validate Selected, and Refresh controls are disabled, and a
+second ZIP request is ignored. These controls are restored when the worker
+completes or reports an error.
+
+Production Work folders are expected to range from 400 MB to 4 GB. Long
+execution times are acceptable, but the window must remain responsive and
+provide visible progress throughout the operation.
+
+Cancellation is deferred: interrupting an active archive write is not exposed
+as a user action. A future cancellation feature must stop at safe file
+boundaries and remove any partial archive before it can report cancellation.

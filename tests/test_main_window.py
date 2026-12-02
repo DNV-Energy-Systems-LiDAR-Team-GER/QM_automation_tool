@@ -1,8 +1,11 @@
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
+from PyQt6.QtCore import QThread
 from PyQt6.QtWidgets import QApplication, QFileDialog, QGroupBox, QScrollArea
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -10,6 +13,15 @@ SRC_DIR = PROJECT_ROOT / "src"
 sys.path.insert(0, str(SRC_DIR))
 
 from qm_automation_tool.ui.main_window import MainWindow
+from qm_automation_tool.services.work_zip import WorkZipCreationError
+
+
+def wait_for_zip(window):
+    deadline = time.monotonic() + 5
+    while window._zip_operation_active and time.monotonic() < deadline:
+        window._zip_thread.wait(10)
+        QApplication.processEvents()
+    assert not window._zip_operation_active
 
 
 @pytest.fixture(scope="module")
@@ -84,11 +96,10 @@ def test_create_work_zip_validates_selected_project_first(
     window.set_source_folder(tmp_path)
     window.project_list.item(0).setSelected(True)
 
-    results = window.create_work_zips_for_selected()
+    window.create_work_zip_button.click()
+    wait_for_zip(window)
 
-    assert len(results) == 1
-    assert results[0].project_name == "Project A"
-    assert results[0].zip_path.is_file()
+    assert window.create_work_zip_button.isEnabled()
     assert "ZIP created successfully: Project A" in (
         window.work_zip_results_label.text()
     )
@@ -114,12 +125,87 @@ def test_create_work_zip_skips_structurally_invalid_project(
     window.set_source_folder(tmp_path)
     window.project_list.item(0).setSelected(True)
 
-    results = window.create_work_zips_for_selected()
+    window.create_work_zip_button.click()
+    wait_for_zip(window)
 
-    assert results == []
     assert "project structure validation failed" in (
         window.work_zip_results_label.text()
     )
+    window.close()
+
+
+def test_work_zip_disables_controls_and_ignores_duplicate_request(
+    app,
+    tmp_path,
+    monkeypatch,
+):
+    project = tmp_path / "Project A"
+    (project / "01_PM").mkdir(parents=True)
+    (project / "06_Work").mkdir()
+    (project / "07_Reports").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    runs_in_worker_thread = []
+
+    def delayed_create(project_path, progress_callback=None):
+        calls.append(project_path)
+        runs_in_worker_thread.append(QThread.currentThread() != window.thread())
+        if progress_callback is not None:
+            progress_callback(0)
+            progress_callback(4)
+        started.set()
+        release.wait(5)
+        raise WorkZipCreationError("unexpected test path")
+
+    monkeypatch.setattr(window.work_zip_service, "create", delayed_create)
+    try:
+        window.create_work_zip_button.click()
+        assert started.wait(2)
+        assert not window.create_work_zip_button.isEnabled()
+        assert not window.validate_button.isEnabled()
+        assert not window.refresh_button.isEnabled()
+        assert not window.work_zip_progress.isHidden()
+        QApplication.processEvents()
+        assert "4 file(s) processed" in window.work_zip_results_label.text()
+
+        window.create_work_zips_for_selected()
+        assert len(calls) == 1
+    finally:
+        release.set()
+
+    wait_for_zip(window)
+    assert runs_in_worker_thread == [True]
+    assert window.create_work_zip_button.isEnabled()
+    assert window.validate_button.isEnabled()
+    assert window.refresh_button.isEnabled()
+    assert window.work_zip_progress.isHidden()
+    window.close()
+
+
+def test_work_zip_failure_reenables_controls(app, tmp_path, monkeypatch):
+    project = tmp_path / "Project A"
+    (project / "01_PM").mkdir(parents=True)
+    (project / "06_Work").mkdir()
+    (project / "07_Reports").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+
+    def fail_create(project_path, progress_callback=None):
+        raise WorkZipCreationError("disk unavailable")
+
+    monkeypatch.setattr(window.work_zip_service, "create", fail_create)
+    window.create_work_zip_button.click()
+    wait_for_zip(window)
+
+    assert "disk unavailable" in window.work_zip_results_label.text()
+    assert window.create_work_zip_button.isEnabled()
+    assert window.validate_button.isEnabled()
+    assert window.refresh_button.isEnabled()
     window.close()
 
 

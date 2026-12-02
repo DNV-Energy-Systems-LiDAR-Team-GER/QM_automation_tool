@@ -3,6 +3,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 
 WORK_FOLDER_NAME = "06_work"
@@ -36,7 +37,11 @@ class WorkZipService:
             ) from error
         return None
 
-    def create(self, project_path: str | Path) -> WorkZipResult:
+    def create(
+        self,
+        project_path: str | Path,
+        progress_callback: Callable[[int], None] | None = None,
+    ) -> WorkZipResult:
         project = Path(project_path)
         work_folder = self.find_work_folder(project)
         if work_folder is None:
@@ -62,6 +67,10 @@ class WorkZipService:
                 mode="w",
                 compression=zipfile.ZIP_DEFLATED,
             ) as archive:
+                files_processed = 0
+                if progress_callback is not None:
+                    progress_callback(files_processed)
+
                 for current_root, directories, files in os.walk(
                     work_folder,
                     onerror=self._raise_walk_error,
@@ -83,6 +92,9 @@ class WorkZipService:
                             file_path,
                             file_path.relative_to(work_folder).as_posix(),
                         )
+                        files_processed += 1
+                        if progress_callback is not None:
+                            progress_callback(files_processed)
 
             return WorkZipResult(
                 project.name,
