@@ -114,3 +114,23 @@ provide visible progress throughout the operation.
 Cancellation is deferred: interrupting an active archive write is not exposed
 as a user action. A future cancellation feature must stop at safe file
 boundaries and remove any partial archive before it can report cancellation.
+
+## ZIP Cache Management
+
+Work ZIPs are temporary local artifacts, not permanent backups. They are stored
+in a dedicated `qm_automation_tool_zip_cache` directory in the system Temp
+directory. Only regular files named `qm_work_*.zip` in this directory are
+eligible for replacement cleanup; unrelated Temp files and older loose ZIPs
+are untouched.
+
+The application streams a new archive to a `.part` file, closes it, and
+renames it to `.zip` before making it the active ZIP and removing older
+application cache ZIPs. A failed replacement leaves the previous active ZIP
+intact. Cleanup failures are reported without discarding the new ZIP.
+
+At startup, inactive cache ZIPs and interrupted `.part` files older than seven
+days are removed. Active ZIP metadata (path, creation time, and size) is held
+for the current session; the active ZIP and current in-progress file are
+excluded from stale cleanup. For multiple selected projects, each successful
+ZIP replaces the preceding one, so only the last successful ZIP remains active.
+Users can open its location from the UI.

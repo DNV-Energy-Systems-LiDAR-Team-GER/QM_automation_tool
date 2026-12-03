@@ -2,10 +2,12 @@ import sys
 import tempfile
 import threading
 import time
+import os
 from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QThread
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QApplication, QFileDialog, QGroupBox, QScrollArea
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +15,11 @@ SRC_DIR = PROJECT_ROOT / "src"
 sys.path.insert(0, str(SRC_DIR))
 
 from qm_automation_tool.ui.main_window import MainWindow
-from qm_automation_tool.services.work_zip import WorkZipCreationError
+from qm_automation_tool.services.work_zip import (
+    CACHE_FOLDER_NAME,
+    STALE_SECONDS,
+    WorkZipCreationError,
+)
 
 
 def wait_for_zip(window):
@@ -28,6 +34,11 @@ def wait_for_zip(window):
 def app():
     application = QApplication.instance() or QApplication([])
     yield application
+
+
+@pytest.fixture(autouse=True)
+def isolate_zip_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
 
 
 def test_main_window_opens(app):
@@ -80,12 +91,6 @@ def test_create_work_zip_validates_selected_project_first(
     tmp_path,
     monkeypatch,
 ):
-    original_mkstemp = tempfile.mkstemp
-    monkeypatch.setattr(
-        tempfile,
-        "mkstemp",
-        lambda *args, **kwargs: original_mkstemp(*args, dir=tmp_path, **kwargs),
-    )
     project = tmp_path / "Project A"
     work = project / "06_work"
     work.mkdir(parents=True)
@@ -103,8 +108,14 @@ def test_create_work_zip_validates_selected_project_first(
     assert "ZIP created successfully: Project A" in (
         window.work_zip_results_label.text()
     )
-    assert "ZIP path:" in window.work_zip_results_label.text()
-    assert "ZIP size:" in window.work_zip_results_label.text()
+    assert "ZIP path:" in window.active_zip_label.text()
+    assert "ZIP size:" in window.active_zip_label.text()
+    assert "ZIP created:" in window.active_zip_label.text()
+    assert window.open_zip_location_button.isEnabled()
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
+    window.open_zip_location_button.click()
+    assert Path(opened[0].toLocalFile()) == window.work_zip_service.cache_dir
     window.close()
 
 
@@ -113,12 +124,6 @@ def test_create_work_zip_skips_structurally_invalid_project(
     tmp_path,
     monkeypatch,
 ):
-    original_mkstemp = tempfile.mkstemp
-    monkeypatch.setattr(
-        tempfile,
-        "mkstemp",
-        lambda *args, **kwargs: original_mkstemp(*args, dir=tmp_path, **kwargs),
-    )
     project = tmp_path / "Project A"
     (project / "06_Work").mkdir(parents=True)
     window = MainWindow()
@@ -131,6 +136,55 @@ def test_create_work_zip_skips_structurally_invalid_project(
     assert "project structure validation failed" in (
         window.work_zip_results_label.text()
     )
+    window.close()
+
+
+def test_startup_removes_only_stale_cached_zips(app, tmp_path):
+    cache = tmp_path / CACHE_FOLDER_NAME
+    cache.mkdir()
+    stale = cache / "qm_work_stale.zip"
+    partial = cache / "qm_work_interrupted.part"
+    unrelated = tmp_path / "qm_work_unrelated.zip"
+    stale.write_bytes(b"old")
+    partial.write_bytes(b"partial")
+    unrelated.write_bytes(b"old")
+    old_time = time.time() - STALE_SECONDS - 100
+    os.utime(stale, (old_time, old_time))
+    os.utime(partial, (old_time, old_time))
+    os.utime(unrelated, (old_time, old_time))
+
+    window = MainWindow()
+
+    assert not stale.exists()
+    assert not partial.exists()
+    assert unrelated.exists()
+    window.close()
+
+
+def test_multiple_projects_keep_only_last_successful_zip(app, tmp_path):
+    for name in ("Project A", "Project B"):
+        project = tmp_path / name
+        (project / "01_PM").mkdir(parents=True)
+        (project / "06_Work").mkdir()
+        (project / "07_Reports").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+    window.project_list.item(1).setSelected(True)
+
+    window.create_work_zip_button.click()
+    wait_for_zip(window)
+
+    active = window.work_zip_service.active_zip
+    assert active is not None
+    assert active.project_name == "Project B"
+    assert list(window.work_zip_service.cache_dir.glob("qm_work_*.zip")) == [
+        active.zip_path
+    ]
+    assert "Only the last successful ZIP remains active." in (
+        window.work_zip_results_label.text()
+    )
+    assert "Active ZIP: Project B" in window.active_zip_label.text()
     window.close()
 
 
@@ -206,6 +260,35 @@ def test_work_zip_failure_reenables_controls(app, tmp_path, monkeypatch):
     assert window.create_work_zip_button.isEnabled()
     assert window.validate_button.isEnabled()
     assert window.refresh_button.isEnabled()
+    window.close()
+
+
+def test_failed_replacement_keeps_active_zip_in_ui(app, tmp_path, monkeypatch):
+    project = tmp_path / "Project A"
+    (project / "01_PM").mkdir(parents=True)
+    (project / "06_Work").mkdir()
+    (project / "07_Reports").mkdir()
+    window = MainWindow()
+    window.set_source_folder(tmp_path)
+    window.project_list.item(0).setSelected(True)
+    window.create_work_zip_button.click()
+    wait_for_zip(window)
+    old = window.work_zip_service.active_zip
+    assert old is not None
+    old_label = window.active_zip_label.text()
+
+    def fail_create(project_path, progress_callback=None):
+        raise WorkZipCreationError("disk unavailable")
+
+    monkeypatch.setattr(window.work_zip_service, "create", fail_create)
+    window.create_work_zip_button.click()
+    wait_for_zip(window)
+
+    assert old.zip_path.exists()
+    assert window.work_zip_service.active_zip == old
+    assert window.active_zip_label.text() == old_label
+    assert window.open_zip_location_button.isEnabled()
+    assert "disk unavailable" in window.work_zip_results_label.text()
     window.close()
 
 

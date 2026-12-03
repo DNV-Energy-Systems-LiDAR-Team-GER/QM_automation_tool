@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QCloseEvent
+from PyQt6.QtCore import QObject, QThread, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QCloseEvent, QDesktopServices
 from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -29,6 +29,7 @@ from qm_automation_tool.services.qm_destination_lookup import (
 )
 from qm_automation_tool.services.work_zip import (
     WorkZipCreationError,
+    WorkZipResult,
     WorkZipService,
 )
 
@@ -108,6 +109,7 @@ def _validate_projects(
 class WorkZipWorker(QObject):
     progress = pyqtSignal(str, int)
     validation_completed = pyqtSignal(str)
+    zip_created = pyqtSignal(object)
     completed = pyqtSignal(str)
     failed = pyqtSignal(str)
     finished = pyqtSignal()
@@ -144,6 +146,7 @@ class WorkZipWorker(QObject):
             )
             self.validation_completed.emit("\n".join(validation_lines))
             messages: list[str] = []
+            created_count = 0
 
             if not validation_results:
                 messages.append("No ZIP packages created.")
@@ -171,14 +174,15 @@ class WorkZipWorker(QObject):
                     )
                     continue
 
-                messages.extend(
-                    (
-                        f"ZIP created successfully: {zip_result.project_name}",
-                        f"ZIP path: {zip_result.zip_path}",
-                        f"ZIP size: {zip_result.size_bytes:,} bytes",
-                    )
+                self.zip_created.emit(zip_result)
+                created_count += 1
+                messages.append(
+                    f"ZIP created successfully: {zip_result.project_name}"
                 )
+                messages.extend(zip_result.cleanup_warnings)
 
+            if created_count > 1:
+                messages.append("Only the last successful ZIP remains active.")
             self.completed.emit("\n".join(messages))
         except Exception as error:
             self.failed.emit(f"ZIP creation failed: {error}")
@@ -250,6 +254,12 @@ class MainWindow(QMainWindow):
         self.work_zip_results_label = QLabel("No ZIP packages created.")
         self.work_zip_results_label.setWordWrap(True)
         source_layout.addWidget(self.work_zip_results_label)
+        self.active_zip_label = QLabel("Active ZIP: None")
+        self.active_zip_label.setWordWrap(True)
+        source_layout.addWidget(self.active_zip_label)
+        self.open_zip_location_button = QPushButton("Open ZIP Location")
+        self.open_zip_location_button.setEnabled(False)
+        source_layout.addWidget(self.open_zip_location_button)
         self.work_zip_progress = QProgressBar()
         self.work_zip_progress.setRange(0, 0)
         self.work_zip_progress.hide()
@@ -302,11 +312,15 @@ class MainWindow(QMainWindow):
         self.create_work_zip_button.clicked.connect(
             self.create_work_zips_for_selected
         )
+        self.open_zip_location_button.clicked.connect(self.open_zip_location)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
         self.search_field.textChanged.connect(self.filter_project_folders)
         self.project_list.itemSelectionChanged.connect(
             self.update_selection_summary
         )
+        cleanup_warnings = self.work_zip_service.cleanup_stale()
+        if cleanup_warnings:
+            self.work_zip_results_label.setText("\n".join(cleanup_warnings))
 
     def browse_source_folder(self) -> None:
         selected = QFileDialog.getExistingDirectory(
@@ -473,6 +487,7 @@ class MainWindow(QMainWindow):
         self.create_work_zip_button.setEnabled(False)
         self.validate_button.setEnabled(False)
         self.refresh_button.setEnabled(False)
+        self.open_zip_location_button.setEnabled(False)
         self.work_zip_progress.show()
         self.status_label.setText("ZIP creation is running.")
         self.work_zip_results_label.setText(
@@ -493,6 +508,7 @@ class MainWindow(QMainWindow):
         thread.started.connect(worker.run)
         worker.progress.connect(self._on_work_zip_progress)
         worker.validation_completed.connect(self.validation_label.setText)
+        worker.zip_created.connect(self._on_zip_created)
         worker.completed.connect(self._on_work_zip_completed)
         worker.failed.connect(self._on_work_zip_failed)
         worker.finished.connect(thread.quit)
@@ -508,6 +524,25 @@ class MainWindow(QMainWindow):
             f"Creating ZIP for {project_name}... "
             f"{files_processed:,} file(s) processed"
         )
+
+    def _on_zip_created(self, result: WorkZipResult) -> None:
+        self.active_zip_label.setText(
+            f"Active ZIP: {result.project_name}\n"
+            f"ZIP path: {result.zip_path}\n"
+            f"ZIP created: {result.created_at.astimezone():%Y-%m-%d %H:%M:%S %Z}\n"
+            f"ZIP size: {result.size_bytes:,} bytes"
+        )
+
+    def open_zip_location(self) -> None:
+        active_zip = self.work_zip_service.active_zip
+        if active_zip is None or not active_zip.zip_path.is_file():
+            self.work_zip_results_label.setText("Active ZIP is no longer available.")
+            self.open_zip_location_button.setEnabled(False)
+            return
+        if not QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(active_zip.zip_path.parent))
+        ):
+            self.work_zip_results_label.setText("Unable to open the ZIP location.")
 
     def _on_work_zip_completed(self, message: str) -> None:
         self.work_zip_results_label.setText(
@@ -525,6 +560,9 @@ class MainWindow(QMainWindow):
         self.create_work_zip_button.setEnabled(True)
         self.validate_button.setEnabled(True)
         self.refresh_button.setEnabled(True)
+        self.open_zip_location_button.setEnabled(
+            self.work_zip_service.active_zip is not None
+        )
         self.work_zip_progress.hide()
         self.status_label.setText("ZIP operation finished.")
         if thread is not None:
