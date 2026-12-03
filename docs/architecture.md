@@ -134,3 +134,33 @@ for the current session; the active ZIP and current in-progress file are
 excluded from stale cleanup. For multiple selected projects, each successful
 ZIP replaces the preceding one, so only the last successful ZIP remains active.
 Users can open its location from the UI.
+
+## Batch QM Investigation
+
+Validation retains per-project structure and report-name results in memory.
+The batch action reuses these snapshots and the existing cached QM folder list,
+so users do not need to copy report names into the manual investigation field.
+Unvalidated projects and missing or ambiguous report names are blocked. Manual
+investigation remains available.
+
+Batch lookup does not rescan source or QM roots. The existing lookup still
+inspects the direct files of a uniquely matched QM folder to determine backup
+status. Similar or multiple exact matches are suggestions only, and lookup
+errors are surfaced without treating them as a missing destination.
+Projects sharing a report name reuse one lookup result within the batch.
+
+## Backup Plan Preview
+
+The preview shows each selected project's report, known destination, decision,
+reason, and ZIP availability before any backup is attempted. Already-backed-up
+projects are skipped; incomplete or not-found destinations are candidates for
+backup; validation failures, ambiguous matches, and investigation errors are
+blocked. A cached ZIP is available only for its original source project when
+the active archive remains valid. The preview creates no ZIPs or QM folders
+and performs no copying or QM modifications. Selection, source, validation,
+QM cache, and active ZIP changes invalidate the displayed preview.
+ZIP tracking is session-only; untracked archives left from earlier sessions
+cannot be associated safely with a project and are treated as ZIP Required.
+The preview is a snapshot, not an authorization to write: external filesystem
+changes are not monitored, so a future backup operation must recheck its
+inputs and destination before making changes.

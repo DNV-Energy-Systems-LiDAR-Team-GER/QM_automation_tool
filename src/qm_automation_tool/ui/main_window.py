@@ -3,6 +3,7 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QThread, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QCloseEvent, QDesktopServices
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QFileDialog,
     QHBoxLayout,
     QGroupBox,
@@ -14,15 +15,24 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QProgressBar,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from qm_automation_tool.services.project_discovery import ProjectDiscovery
-from qm_automation_tool.services.project_validation import ProjectStructureValidator
+from qm_automation_tool.services.project_validation import (
+    ProjectStructureValidator,
+    ProjectValidationResult,
+)
 from qm_automation_tool.services.pm_validation import PmFolderValidator
 from qm_automation_tool.services.report_detection import ReportDetectionService
-from qm_automation_tool.services.report_name import ReportNameService
+from qm_automation_tool.services.report_name import ReportNameResult, ReportNameService
+from qm_automation_tool.services.batch_qm_investigation import (
+    ProjectValidationSnapshot,
+    investigate_selected_projects,
+)
 from qm_automation_tool.services.qm_destination_lookup import (
     DEFAULT_QM_ROOT,
     QmDestinationLookupService,
@@ -41,16 +51,18 @@ def _validate_projects(
     pm_validator: PmFolderValidator,
     report_detector: ReportDetectionService,
     report_name_service: ReportNameService,
-) -> tuple[list, list[str]]:
+) -> tuple[list[ProjectValidationResult], list[str], dict[str, ProjectValidationSnapshot]]:
     results = []
     for project_name in sorted(project_names, key=str.casefold):
         project_path = source_root / project_name
         results.append(validator.validate(project_path))
 
     lines = []
+    snapshots = {}
     for result in results:
         project_path = source_root / result.project_name
         report_result = report_detector.detect(project_path)
+        name_result: ReportNameResult | None = None
 
         if result.status == "Success":
             pm_result = pm_validator.validate(project_path)
@@ -103,12 +115,13 @@ def _validate_projects(
                 f"Error: {result.project_name} - Reports folder missing"
             )
 
-    return results, lines
+        snapshots[result.project_name] = ProjectValidationSnapshot(result, name_result)
+    return results, lines, snapshots
 
 
 class WorkZipWorker(QObject):
     progress = pyqtSignal(str, int)
-    validation_completed = pyqtSignal(str)
+    validation_completed = pyqtSignal(str, object)
     zip_created = pyqtSignal(object)
     completed = pyqtSignal(str)
     failed = pyqtSignal(str)
@@ -136,7 +149,7 @@ class WorkZipWorker(QObject):
     @pyqtSlot()
     def run(self) -> None:
         try:
-            validation_results, validation_lines = _validate_projects(
+            validation_results, validation_lines, snapshots = _validate_projects(
                 self.project_names,
                 self.source_root,
                 self.validator,
@@ -144,7 +157,7 @@ class WorkZipWorker(QObject):
                 self.report_detector,
                 self.report_name_service,
             )
-            self.validation_completed.emit("\n".join(validation_lines))
+            self.validation_completed.emit("\n".join(validation_lines), snapshots)
             messages: list[str] = []
             created_count = 0
 
@@ -204,6 +217,9 @@ class MainWindow(QMainWindow):
         self.qm_destination_lookup = QmDestinationLookupService()
         self.work_zip_service = WorkZipService()
         self.selected_project_names: set[str] = set()
+        self.validation_snapshots: dict[str, ProjectValidationSnapshot] = {}
+        self._source_generation = 0
+        self._zip_validation_generation = 0
         self._zip_operation_active = False
         self._zip_thread: QThread | None = None
         self._zip_worker: WorkZipWorker | None = None
@@ -295,7 +311,27 @@ class MainWindow(QMainWindow):
         qm_layout.addWidget(self.qm_matched_folder_label)
         qm_layout.addWidget(self.qm_missing_files_label)
         qm_layout.addWidget(self.qm_similar_matches_label)
+        self.batch_qm_button = QPushButton("Investigate Selected Projects in QM")
+        qm_layout.addWidget(self.batch_qm_button)
+        self.batch_qm_status_label = QLabel("No batch investigation performed.")
+        qm_layout.addWidget(self.batch_qm_status_label)
+        self.batch_qm_table = QTableWidget(0, 3)
+        self.batch_qm_table.setHorizontalHeaderLabels(
+            ["Project Name", "Report Name", "QM Status"]
+        )
+        self.batch_qm_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        qm_layout.addWidget(self.batch_qm_table)
         layout.addWidget(qm_group)
+
+        preview_group = QGroupBox("Backup Plan Preview")
+        preview_layout = QVBoxLayout(preview_group)
+        self.backup_plan_table = QTableWidget(0, 6)
+        self.backup_plan_table.setHorizontalHeaderLabels(
+            ["Project Name", "Report Name", "Destination", "Decision", "Reason", "ZIP"]
+        )
+        self.backup_plan_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        preview_layout.addWidget(self.backup_plan_table)
+        layout.addWidget(preview_group)
 
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
@@ -307,6 +343,7 @@ class MainWindow(QMainWindow):
         self.qm_root_browse_button.clicked.connect(self.browse_qm_root)
         self.qm_cache_refresh_button.clicked.connect(self.refresh_qm_folder_cache)
         self.qm_lookup_button.clicked.connect(self.investigate_qm_destination)
+        self.batch_qm_button.clicked.connect(self.investigate_selected_in_qm)
         self.qm_root_edit.textChanged.connect(self.invalidate_qm_folder_cache)
         self.validate_button.clicked.connect(self.validate_selected_projects)
         self.create_work_zip_button.clicked.connect(
@@ -314,6 +351,7 @@ class MainWindow(QMainWindow):
         )
         self.open_zip_location_button.clicked.connect(self.open_zip_location)
         self.source_path_edit.editingFinished.connect(self.refresh_project_folders)
+        self.source_path_edit.textChanged.connect(self.invalidate_source_validation)
         self.search_field.textChanged.connect(self.filter_project_folders)
         self.project_list.itemSelectionChanged.connect(
             self.update_selection_summary
@@ -342,17 +380,64 @@ class MainWindow(QMainWindow):
             self.qm_root_edit.setText(selected)
 
     def invalidate_qm_folder_cache(self) -> None:
+        self.clear_batch_preview()
         self.qm_destination_lookup.invalidate_cache()
         self.qm_cache_status_label.setText(
             "QM root changed; refresh the folder cache."
         )
 
     def refresh_qm_folder_cache(self):
+        self.clear_batch_preview()
         result = self.qm_destination_lookup.scan_root(
             self.qm_root_edit.text().strip()
         )
         self.qm_cache_status_label.setText(result.message)
         return result
+
+    def clear_batch_preview(self) -> None:
+        self.batch_qm_table.setRowCount(0)
+        self.backup_plan_table.setRowCount(0)
+        self.batch_qm_status_label.setText("Batch investigation not current.")
+
+    def invalidate_source_validation(self) -> None:
+        self._source_generation += 1
+        self.validation_snapshots.clear()
+        self.validation_label.setText("No projects validated.")
+        self.clear_batch_preview()
+
+    def investigate_selected_in_qm(self) -> None:
+        self.clear_batch_preview()
+        if not self.selected_project_names:
+            self.batch_qm_status_label.setText("No projects selected.")
+            return
+        results = investigate_selected_projects(
+            self.selected_project_names,
+            Path(self.source_path_edit.text().strip()),
+            self.validation_snapshots,
+            self.qm_destination_lookup,
+            self.work_zip_service.active_zip,
+        )
+        self.batch_qm_table.setRowCount(len(results))
+        self.backup_plan_table.setRowCount(len(results))
+        for row, result in enumerate(results):
+            batch_values = (result.project_name, result.report_name or "None", result.status)
+            plan_values = (
+                result.project_name,
+                result.report_name or "None",
+                result.destination or "Unknown",
+                result.decision,
+                result.reason,
+                result.zip_status,
+            )
+            for column, value in enumerate(batch_values):
+                self.batch_qm_table.setItem(row, column, QTableWidgetItem(value))
+            for column, value in enumerate(plan_values):
+                self.backup_plan_table.setItem(row, column, QTableWidgetItem(value))
+        self.batch_qm_table.resizeColumnsToContents()
+        self.backup_plan_table.resizeColumnsToContents()
+        self.batch_qm_status_label.setText(
+            f"Batch results for {len(results)} selected project(s). Preview only."
+        )
 
     def investigate_qm_destination(self):
         result = self.qm_destination_lookup.lookup(
@@ -380,6 +465,7 @@ class MainWindow(QMainWindow):
         return self.refresh_project_folders()
 
     def refresh_project_folders(self) -> list[str]:
+        self.invalidate_source_validation()
         source_root = self.source_path_edit.text().strip()
         if not source_root:
             self.project_list.clear()
@@ -427,6 +513,7 @@ class MainWindow(QMainWindow):
         self.project_list.blockSignals(False)
 
     def update_selection_summary(self) -> None:
+        self.clear_batch_preview()
         visible_names = {
             item.text(): item
             for item in (
@@ -460,7 +547,7 @@ class MainWindow(QMainWindow):
             return []
 
         source_root = Path(self.source_path_edit.text().strip())
-        results, lines = _validate_projects(
+        results, lines, snapshots = _validate_projects(
             list(self.selected_project_names),
             source_root,
             self.validator,
@@ -468,6 +555,9 @@ class MainWindow(QMainWindow):
             self.report_detector,
             self.report_name_service,
         )
+        self._source_generation += 1
+        self.validation_snapshots.update(snapshots)
+        self.clear_batch_preview()
 
         self.validation_label.setText("\n".join(lines))
         return results
@@ -487,6 +577,8 @@ class MainWindow(QMainWindow):
         self.create_work_zip_button.setEnabled(False)
         self.validate_button.setEnabled(False)
         self.refresh_button.setEnabled(False)
+        self.batch_qm_button.setEnabled(False)
+        self._zip_validation_generation = self._source_generation
         self.open_zip_location_button.setEnabled(False)
         self.work_zip_progress.show()
         self.status_label.setText("ZIP creation is running.")
@@ -507,7 +599,7 @@ class MainWindow(QMainWindow):
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.progress.connect(self._on_work_zip_progress)
-        worker.validation_completed.connect(self.validation_label.setText)
+        worker.validation_completed.connect(self._on_worker_validation)
         worker.zip_created.connect(self._on_zip_created)
         worker.completed.connect(self._on_work_zip_completed)
         worker.failed.connect(self._on_work_zip_failed)
@@ -526,12 +618,21 @@ class MainWindow(QMainWindow):
         )
 
     def _on_zip_created(self, result: WorkZipResult) -> None:
+        self.clear_batch_preview()
         self.active_zip_label.setText(
             f"Active ZIP: {result.project_name}\n"
             f"ZIP path: {result.zip_path}\n"
             f"ZIP created: {result.created_at.astimezone():%Y-%m-%d %H:%M:%S %Z}\n"
             f"ZIP size: {result.size_bytes:,} bytes"
         )
+
+    def _on_worker_validation(
+        self, lines: str, snapshots: dict[str, ProjectValidationSnapshot]
+    ) -> None:
+        if self._zip_validation_generation == self._source_generation:
+            self.validation_label.setText(lines)
+            self.validation_snapshots.update(snapshots)
+            self.clear_batch_preview()
 
     def open_zip_location(self) -> None:
         active_zip = self.work_zip_service.active_zip
@@ -560,6 +661,7 @@ class MainWindow(QMainWindow):
         self.create_work_zip_button.setEnabled(True)
         self.validate_button.setEnabled(True)
         self.refresh_button.setEnabled(True)
+        self.batch_qm_button.setEnabled(True)
         self.open_zip_location_button.setEnabled(
             self.work_zip_service.active_zip is not None
         )

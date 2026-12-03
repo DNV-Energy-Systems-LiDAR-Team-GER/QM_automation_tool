@@ -58,9 +58,10 @@ def test_workflows_are_grouped_in_source_then_qm_order(app):
     assert [group.title() for group in groups] == [
         "Source Project Validation",
         "QM Destination Investigation",
+        "Backup Plan Preview",
     ]
 
-    source_group, qm_group = groups
+    source_group, qm_group, _ = groups
     source_layout = source_group.layout()
     qm_layout = qm_group.layout()
     assert source_layout.indexOf(window.validate_button) < source_layout.indexOf(
@@ -112,6 +113,7 @@ def test_create_work_zip_validates_selected_project_first(
     assert "ZIP size:" in window.active_zip_label.text()
     assert "ZIP created:" in window.active_zip_label.text()
     assert window.open_zip_location_button.isEnabled()
+    assert "Project A" in window.validation_snapshots
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
     window.open_zip_location_button.click()
@@ -260,6 +262,39 @@ def test_work_zip_failure_reenables_controls(app, tmp_path, monkeypatch):
     assert window.create_work_zip_button.isEnabled()
     assert window.validate_button.isEnabled()
     assert window.refresh_button.isEnabled()
+    window.close()
+
+
+def test_zip_worker_does_not_restore_validation_after_source_changes(
+    app, tmp_path, monkeypatch
+):
+    source = tmp_path / "source"
+    project = source / "Project A"
+    (project / "01_PM").mkdir(parents=True)
+    (project / "06_Work").mkdir()
+    (project / "07_Reports").mkdir()
+    window = MainWindow()
+    window.set_source_folder(source)
+    window.project_list.item(0).setSelected(True)
+    started = threading.Event()
+    release = threading.Event()
+
+    def delayed_create(project_path, progress_callback=None):
+        started.set()
+        release.wait(5)
+        raise WorkZipCreationError("test")
+
+    monkeypatch.setattr(window.work_zip_service, "create", delayed_create)
+    try:
+        window.create_work_zip_button.click()
+        assert started.wait(2)
+        window.source_path_edit.setText(str(tmp_path / "different"))
+    finally:
+        release.set()
+    wait_for_zip(window)
+
+    assert not window.validation_snapshots
+    assert window.validation_label.text() == "No projects validated."
     window.close()
 
 

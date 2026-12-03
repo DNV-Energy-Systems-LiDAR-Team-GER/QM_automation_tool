@@ -24,6 +24,7 @@ class WorkZipResult:
     zip_path: Path
     size_bytes: int
     created_at: datetime
+    source_project_path: Path
     cleanup_warnings: tuple[str, ...] = ()
 
 
@@ -165,6 +166,7 @@ class WorkZipService:
                 zip_path,
                 stat.st_size,
                 datetime.fromtimestamp(stat.st_mtime, timezone.utc),
+                Path(os.path.abspath(project)),
             )
             self.active_zip = result
             warnings = self._cleanup_cache(older_than=replacement_cutoff)
@@ -174,6 +176,7 @@ class WorkZipService:
                     result.zip_path,
                     result.size_bytes,
                     result.created_at,
+                    result.source_project_path,
                     warnings,
                 )
                 self.active_zip = result
