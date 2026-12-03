@@ -48,6 +48,19 @@ preserving a compact package layout. SQLite remains standard-library-based
 through Python's `sqlite3` module; no database implementation is included in
 the skeleton.
 
+## UI Readability
+
+The UI wraps long labels and result-table cells. Project and reason columns
+stretch with the window, metadata columns size to their contents with a width
+limit, and status and ZIP columns use fixed widths. Row heights adjust after
+the columns change size. Action buttons retain their natural width rather than
+filling the window.
+
+Status text keeps its original wording and is also colored for readability:
+green for ready or successful states, orange for review states, red for
+blocked or error states, and blue for completed states. Colors adapt to the
+existing light or dark palette; they do not influence workflow decisions.
+
 Filesystem scan design:
 
 - Project-root scans occur only when the user refreshes or changes the source

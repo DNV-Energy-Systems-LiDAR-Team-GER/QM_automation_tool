@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QHeaderView, QLabel, QPushButton, QSizePolicy
+from PyQt6.QtGui import QColor, QPalette, QTextDocument
 
+import qm_automation_tool.ui.main_window as main_window_module
+from qm_automation_tool.services.batch_qm_investigation import BatchInvestigationResult
 from qm_automation_tool.services.qm_destination_lookup import QmDestinationLookupResult
 from qm_automation_tool.ui.main_window import MainWindow
 
@@ -297,4 +301,141 @@ def test_summary_counts_shared_destinations_per_project_and_excludes_skipped_zip
         "Backup Incomplete (included in Will Backup): 0 | Blocked: 0\n"
         "Known destinations (projects): 2 | ZIP available for Will Backup: 0 / 0"
     )
+    window.close()
+
+
+def test_readability_layout_resizes_and_wraps_results(app, monkeypatch):
+    window = MainWindow()
+    window.show()
+    window.selected_project_names = {"Project A"}
+    long_reason = (
+        "The matched folder is missing required backup files and needs review. " * 8
+    )
+    result = BatchInvestigationResult(
+        "A long project name for a wind measurement campaign",
+        "Report-123",
+        "Backup Incomplete",
+        r"J:\QM\Report-123",
+        "Will Backup",
+        long_reason,
+        "ZIP Available",
+    )
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: [result]
+    )
+    window.resize(1500, 800)
+    window.investigate_selected_in_qm()
+    for _ in range(3):
+        app.processEvents()
+
+    plan = window.backup_plan_table
+    header = plan.horizontalHeader()
+    assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
+    assert header.sectionResizeMode(4) == QHeaderView.ResizeMode.Stretch
+    assert header.sectionResizeMode(1) == QHeaderView.ResizeMode.ResizeToContents
+    assert header.sectionResizeMode(2) == QHeaderView.ResizeMode.ResizeToContents
+    assert header.sectionResizeMode(3) == QHeaderView.ResizeMode.Fixed
+    assert header.sectionResizeMode(5) == QHeaderView.ResizeMode.Fixed
+    assert window.batch_qm_table.horizontalHeader().sectionResizeMode(2) == (
+        QHeaderView.ResizeMode.Fixed
+    )
+    assert plan.wordWrap()
+    assert all(label.wordWrap() for label in window.findChildren(QLabel))
+    for button in window.findChildren(QPushButton):
+        assert button.minimumWidth() >= 90
+        assert button.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Maximum
+
+    wide_reason_width = plan.columnWidth(4)
+    wide_row_height = plan.rowHeight(0)
+    window.resize(900, 700)
+    for _ in range(3):
+        app.processEvents()
+    assert plan.columnWidth(4) < wide_reason_width
+    assert plan.rowHeight(0) > wide_row_height
+    assert plan.item(0, 4).text() == long_reason
+    assert plan.horizontalScrollBar().maximum() == 0
+    window.resize(720, 600)
+    for _ in range(3):
+        app.processEvents()
+    assert plan.horizontalScrollBar().maximum() == 0
+    window.showMaximized()
+    app.processEvents()
+    assert window.isMaximized()
+    window.close()
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_status_colors_preserve_text_and_follow_status_categories(app, monkeypatch, dark):
+    window = MainWindow()
+    palette = QPalette(window.palette())
+    palette.setColor(QPalette.ColorRole.Base, QColor("#202020" if dark else "#ffffff"))
+    window.setPalette(palette)
+    window.selected_project_names = {"A", "B", "C", "D"}
+    results = [
+        BatchInvestigationResult("A", "R1", "Already Backed Up", None, "Skip", "", "ZIP Required"),
+        BatchInvestigationResult("B", "R2", "Backup Incomplete", None, "Will Backup", "", "ZIP Available"),
+        BatchInvestigationResult("C", "R3", "Possible Matches", None, "Blocked", "", "ZIP Required"),
+        BatchInvestigationResult("D", "R4", "Validation Failed", None, "Blocked", "", "ZIP Required"),
+    ]
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: results
+    )
+    window.investigate_selected_in_qm()
+    batch = window.batch_qm_table
+    plan = window.backup_plan_table
+
+    blue = batch.item(0, 2).foreground().color()
+    orange = batch.item(1, 2).foreground().color()
+    red = batch.item(3, 2).foreground().color()
+    green = plan.item(1, 3).foreground().color()
+    assert blue.blue() > blue.red()
+    assert orange.red() > orange.green() > orange.blue()
+    assert red.red() > red.green() and red.red() > red.blue()
+    assert green.green() > green.red() and green.green() > green.blue()
+    assert batch.item(2, 2).text() == "Possible Matches"
+    assert plan.item(2, 3).text() == "Blocked"
+    assert plan.item(1, 5).text() == "ZIP Available"
+
+    monkeypatch.setattr(
+        window.qm_destination_lookup,
+        "lookup",
+        lambda name: QmDestinationLookupResult("Already Backed Up", message="Done"),
+    )
+    window.investigate_qm_destination()
+    manual = window.qm_status_label.palette().color(QPalette.ColorRole.WindowText)
+    assert manual.blue() > manual.red()
+    assert window.qm_status_label.text() == "QM Status: Already Backed Up - Done"
+    window.close()
+
+
+def test_validation_status_colors_preserve_plain_text_and_escape_markup(app):
+    window = MainWindow()
+    text = (
+        "Success: Project <A> & B - MSG file found\n"
+        "Warning: Project A - No MSG file found\n"
+        "Error: Project B - missing 06_Work"
+    )
+    window.validation_label.setText(text)
+
+    def rendered_document():
+        document = QTextDocument()
+        document.setHtml(QLabel.text(window.validation_label))
+        return document
+
+    document = rendered_document()
+    assert window.validation_label.text() == text
+    assert document.toPlainText() == text
+    green = document.find("Success").charFormat().foreground().color()
+    orange = document.find("Warning").charFormat().foreground().color()
+    red = document.find("Error").charFormat().foreground().color()
+    assert green.green() > green.red()
+    assert orange.red() > orange.green() > orange.blue()
+    assert red.red() > red.green()
+
+    palette = QPalette(window.palette())
+    palette.setColor(QPalette.ColorRole.Base, QColor("#202020"))
+    window.setPalette(palette)
+    dark_green = rendered_document().find("Success").charFormat().foreground().color()
+    assert dark_green != green
+    assert window.validation_label.text() == text
     window.close()
