@@ -53,7 +53,14 @@ def test_main_window_opens(app):
 
 def test_workflows_are_grouped_in_source_then_qm_order(app):
     window = MainWindow()
-    groups = window.findChildren(QGroupBox)
+    groups = [
+        group for group in window.findChildren(QGroupBox)
+        if group.title() in (
+            "Source Project Validation",
+            "QM Destination Investigation",
+            "Backup Plan Preview",
+        )
+    ]
 
     assert [group.title() for group in groups] == [
         "Source Project Validation",
@@ -64,26 +71,56 @@ def test_workflows_are_grouped_in_source_then_qm_order(app):
     source_group, qm_group, _ = groups
     source_layout = source_group.layout()
     qm_layout = qm_group.layout()
-    assert source_layout.indexOf(window.validate_button) < source_layout.indexOf(
-        window.search_field
+    source_actions = next(
+        source_layout.itemAt(i).layout()
+        for i in range(source_layout.count())
+        if source_layout.itemAt(i).layout() is not None
+        and source_layout.itemAt(i).layout().indexOf(window.validate_button) >= 0
     )
+    assert source_layout.indexOf(source_actions) < source_layout.indexOf(window.search_field)
     assert source_layout.indexOf(window.search_field) < source_layout.indexOf(
         window.project_list
     )
     assert source_layout.indexOf(window.project_list) < source_layout.indexOf(
         window.validation_label
     )
-    assert qm_layout.indexOf(window.qm_cache_refresh_button) < qm_layout.indexOf(
-        window.qm_report_name_edit
+    qm_actions = next(
+        qm_layout.itemAt(i).layout()
+        for i in range(qm_layout.count())
+        if qm_layout.itemAt(i).layout() is not None
+        and qm_layout.itemAt(i).layout().indexOf(window.qm_lookup_button) >= 0
     )
-    assert qm_layout.indexOf(window.qm_report_name_edit) < qm_layout.indexOf(
-        window.qm_lookup_button
-    )
-    assert qm_layout.indexOf(window.qm_lookup_button) < qm_layout.indexOf(
-        window.qm_status_label
-    )
+    assert qm_layout.indexOf(window.qm_report_name_edit) < qm_layout.indexOf(qm_actions)
+    assert qm_layout.indexOf(qm_actions) < qm_layout.indexOf(window.qm_status_label)
     assert isinstance(window.centralWidget(), QScrollArea)
 
+    window.close()
+
+
+def test_action_toolbars_wrap_without_overlapping_following_content(app):
+    window = MainWindow()
+    window.show()
+    source = (
+        window.browse_button, window.refresh_button,
+        window.validate_button, window.create_work_zip_button,
+    )
+    qm = (
+        window.qm_cache_refresh_button, window.qm_lookup_button, window.batch_qm_button,
+    )
+    window.resize(1200, 750)
+    for _ in range(3):
+        app.processEvents()
+    assert len({button.y() for button in source}) == 1
+    assert len({button.y() for button in qm}) == 1
+    assert len({button.height() for button in (*source, *qm)}) == 1
+
+    window.resize(400, 750)
+    for _ in range(3):
+        app.processEvents()
+    assert len({button.y() for button in source}) > 1
+    assert len({button.y() for button in qm}) > 1
+    assert max(button.y() + button.height() for button in source) <= window.search_field.y()
+    assert max(button.y() + button.height() for button in qm) <= window.qm_cache_status_label.y()
     window.close()
 
 

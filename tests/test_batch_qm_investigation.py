@@ -3,8 +3,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtWidgets import QHeaderView, QLabel, QPushButton, QSizePolicy
+from PyQt6.QtWidgets import (
+    QDialog, QHeaderView, QLabel, QPlainTextEdit, QPushButton, QSizePolicy,
+    QStyleOptionViewItem,
+)
 from PyQt6.QtGui import QColor, QPalette, QTextDocument
 
 import qm_automation_tool.ui.main_window as main_window_module
@@ -313,7 +318,7 @@ def test_readability_layout_resizes_and_wraps_results(app, monkeypatch):
     )
     result = BatchInvestigationResult(
         "A long project name for a wind measurement campaign",
-        "Report-123",
+        "10379936-A-15-A",
         "Backup Incomplete",
         r"J:\QM\Report-123",
         "Will Backup",
@@ -330,15 +335,12 @@ def test_readability_layout_resizes_and_wraps_results(app, monkeypatch):
 
     plan = window.backup_plan_table
     header = plan.horizontalHeader()
-    assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
-    assert header.sectionResizeMode(4) == QHeaderView.ResizeMode.Stretch
-    assert header.sectionResizeMode(1) == QHeaderView.ResizeMode.ResizeToContents
-    assert header.sectionResizeMode(2) == QHeaderView.ResizeMode.ResizeToContents
-    assert header.sectionResizeMode(3) == QHeaderView.ResizeMode.Fixed
-    assert header.sectionResizeMode(5) == QHeaderView.ResizeMode.Fixed
-    assert window.batch_qm_table.horizontalHeader().sectionResizeMode(2) == (
-        QHeaderView.ResizeMode.Fixed
-    )
+    for table in (window.batch_qm_table, plan):
+        assert all(
+            table.horizontalHeader().sectionResizeMode(i)
+            == QHeaderView.ResizeMode.Interactive
+            for i in range(table.columnCount())
+        )
     assert plan.wordWrap()
     assert all(label.wordWrap() for label in window.findChildren(QLabel))
     for button in window.findChildren(QPushButton):
@@ -358,9 +360,223 @@ def test_readability_layout_resizes_and_wraps_results(app, monkeypatch):
     for _ in range(3):
         app.processEvents()
     assert plan.horizontalScrollBar().maximum() == 0
+    assert plan.columnWidth(1) >= plan.fontMetrics().horizontalAdvance("10379936-A-15-A")
+    old_width = plan.columnWidth(4)
+    drag_start = QPoint(
+        header.sectionViewportPosition(4) + header.sectionSize(4) - 1,
+        header.height() // 2,
+    )
+    QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=drag_start)
+    QTest.mouseMove(header.viewport(), drag_start + QPoint(40, 0), 50)
+    QTest.mouseRelease(
+        header.viewport(), Qt.MouseButton.LeftButton, pos=drag_start + QPoint(40, 0)
+    )
+    customized_width = plan.columnWidth(4)
+    assert customized_width > old_width
+    assert 4 in window._custom_columns[plan]
+    window.resize(1100, 700)
+    for _ in range(3):
+        app.processEvents()
+    assert plan.columnWidth(4) == customized_width
+    window.investigate_selected_in_qm()
+    for _ in range(3):
+        app.processEvents()
+    assert plan.columnWidth(4) == customized_width
     window.showMaximized()
     app.processEvents()
     assert window.isMaximized()
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("table_name", "panel_name"),
+    [
+        ("batch_qm_table", "batch_details_panel"),
+        ("backup_plan_table", "backup_details_panel"),
+    ],
+)
+def test_selected_row_details_update_and_clear(app, monkeypatch, table_name, panel_name):
+    window = MainWindow()
+    window.show()
+    window.selected_project_names = {"A", "B"}
+    long_reason = "The matched folder is missing required backup files. " * 20 + "Missing: work.zip"
+    results = [
+        BatchInvestigationResult(
+            "Project A", "10379936-A-15-A", "Backup Incomplete",
+            r"J:\QM\10379936-A-15-A", "Will Backup", long_reason, "ZIP Available",
+        ),
+        BatchInvestigationResult(
+            "Project B", None, "Validation Failed", None, "Blocked",
+            "Missing required folders: 06_Work", "ZIP Required",
+        ),
+    ]
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: results
+    )
+    window.investigate_selected_in_qm()
+    table = getattr(window, table_name)
+    panel = getattr(window, panel_name)
+    assert panel.placeholder.text() == "Select a row to see details."
+    assert all(not label.text() for label in panel.fields.values())
+
+    window.centralWidget().ensureWidgetVisible(table)
+    app.processEvents()
+    rect = table.visualItemRect(table.item(0, 0)).intersected(table.viewport().rect())
+    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    assert panel.fields["Project Name"].text() == "Project Name: Project A"
+    assert panel.fields["Report Name"].text() == "Report Name: 10379936-A-15-A"
+    assert panel.fields["Why?"].text() == f"Why? {long_reason}"
+    assert panel.fields["Recommended Action"].text() == "Recommended Action: Review missing files."
+    if table_name == "backup_plan_table":
+        assert panel.fields["Destination"].text() == r"Destination: J:\QM\10379936-A-15-A"
+        assert panel.fields["Decision"].text() == "Decision: Will Backup"
+        assert panel.fields["ZIP Status"].text() == "ZIP Status: ZIP Available"
+    else:
+        assert panel.fields["QM Status"].text() == "QM Status: Backup Incomplete"
+    assert all(label.wordWrap() for label in panel.fields.values())
+
+    table.selectRow(1)
+    assert panel.fields["Project Name"].text() == "Project Name: Project B"
+    assert panel.fields["Why?"].text() == "Why? Missing required folders: 06_Work"
+    assert panel.fields["Recommended Action"].text() == (
+        "Recommended Action: Correct validation issues."
+    )
+    table.clearSelection()
+    assert all(not label.text() for label in panel.fields.values())
+    table.selectRow(0)
+    window.clear_batch_preview()
+    assert all(not label.text() for label in panel.fields.values())
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "action"),
+    [
+        ("Already Backed Up", "All required backup files are present.", "No backup needed."),
+        ("Not Found", "No exact or similar QM folder matches found.", "Ready for backup."),
+        ("Possible Matches", "No exact match. Candidates: R2", "Review suggested matches."),
+        ("Investigation Error", "Refresh the QM folder cache before lookup.",
+         "Review the investigation details; refresh the QM cache if needed."),
+    ],
+)
+def test_details_show_existing_reason_and_recommendation(app, monkeypatch, status, reason, action):
+    window = MainWindow()
+    window.selected_project_names = {"A"}
+    result = BatchInvestigationResult("A", "R1", status, None, "Blocked", reason, "ZIP Required")
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: [result]
+    )
+    window.investigate_selected_in_qm()
+    for table, panel in (
+        (window.batch_qm_table, window.batch_details_panel),
+        (window.backup_plan_table, window.backup_details_panel),
+    ):
+        table.selectRow(0)
+        assert panel.fields["Why?"].text() == f"Why? {reason}"
+        assert panel.fields["Recommended Action"].text() == f"Recommended Action: {action}"
+    window.close()
+
+
+def test_details_wrap_long_unbroken_content_without_horizontal_scroll(app, monkeypatch):
+    window = MainWindow()
+    window.show()
+    window.resize(600, 750)
+    window.selected_project_names = {"A"}
+    long_value = "UnbrokenFilename" * 30
+    result = BatchInvestigationResult(
+        "A", "R1", "Backup Incomplete", long_value, "Will Backup", long_value, "ZIP Required"
+    )
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: [result]
+    )
+    window.investigate_selected_in_qm()
+    window.backup_plan_table.selectRow(0)
+    for _ in range(10):
+        app.processEvents()
+    panel = window.backup_details_panel
+    for field in ("Destination", "Why?"):
+        label = panel.fields[field]
+        assert label.height() >= label.heightForWidth(label.width())
+        assert label.height() > label.fontMetrics().height()
+        assert long_value in label.text()
+    assert window.centralWidget().horizontalScrollBar().maximum() == 0
+    window.close()
+
+
+def test_result_text_wraps_at_word_boundaries_and_preserves_report_names(app):
+    window = MainWindow()
+    delegate = window.backup_plan_table.itemDelegate()
+    option = QStyleOptionViewItem()
+    option.font = window.backup_plan_table.font()
+    option.fontMetrics = window.backup_plan_table.fontMetrics()
+
+    text = "alpha bravo charlie delta"
+    layout, _ = delegate._layout(text, option, 55, 4)
+    lines = [
+        text[layout.lineAt(i).textStart():][:layout.lineAt(i).textLength()].strip()
+        for i in range(layout.lineCount())
+    ]
+    assert len(lines) > 1
+    assert all(word in text.split() for line in lines for word in line.split())
+    assert " ".join(lines) == text
+    report, _ = delegate._layout("10379936-A-15-A", option, 20, 1)
+    assert report.lineCount() == 1
+    multiline, _ = delegate._layout("alpha\nbravo", option, 200, 4)
+    assert multiline.lineCount() == 2
+    window.close()
+
+
+@pytest.mark.parametrize("column", [2, 4])
+def test_double_click_opens_scrollable_full_cell_details(app, monkeypatch, column):
+    window = MainWindow()
+    window.show()
+    window.selected_project_names = {"A"}
+    destination = "A very long destination " * 20
+    reason = "A long reason with details. " * 20
+    result = BatchInvestigationResult(
+        "A", "10379936-A-15-A", "Backup Incomplete", destination,
+        "Will Backup", reason, "ZIP Required",
+    )
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: [result]
+    )
+    window.investigate_selected_in_qm()
+    for _ in range(3):
+        app.processEvents()
+    table = window.backup_plan_table
+    item = table.item(0, column)
+    window.centralWidget().ensureWidgetVisible(table)
+    app.processEvents()
+    visible_cell = table.visualItemRect(item).intersected(table.viewport().rect())
+    assert not visible_cell.isEmpty()
+    QTest.mouseClick(
+        table.viewport(), Qt.MouseButton.LeftButton, pos=visible_cell.center()
+    )
+    QTest.mouseDClick(
+        table.viewport(), Qt.MouseButton.LeftButton, pos=visible_cell.center()
+    )
+    app.processEvents()
+    dialog = window.findChild(QDialog)
+    assert dialog is not None
+    detail = dialog.findChild(QPlainTextEdit)
+    assert detail.isReadOnly()
+    assert detail.toPlainText() == (destination if column == 2 else reason)
+    dialog.close()
+    window.close()
+
+
+def test_double_click_opens_missing_file_details(app):
+    window = MainWindow()
+    window.qm_missing_files_label.setText("Missing Files: report.pdf, work.zip")
+    window.show()
+    QTest.mouseDClick(window.qm_missing_files_label, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    dialog = window.findChild(QDialog)
+    assert dialog is not None
+    assert dialog.findChild(QPlainTextEdit).toPlainText() == (
+        "Missing Files: report.pdf, work.zip"
+    )
+    dialog.close()
     window.close()
 
 

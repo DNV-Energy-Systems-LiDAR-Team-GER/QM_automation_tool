@@ -50,11 +50,18 @@ the skeleton.
 
 ## UI Readability
 
-The UI wraps long labels and result-table cells. Project and reason columns
-stretch with the window, metadata columns size to their contents with a width
-limit, and status and ZIP columns use fixed widths. Row heights adjust after
-the columns change size. Action buttons retain their natural width rather than
-filling the window.
+The UI wraps long labels and result-table cells at word boundaries, while
+report names remain on one line. All result columns are interactively resizable:
+initial widths adapt to the window, but widths chosen by users are preserved
+when the window or results change. Row heights adjust to the available width.
+Double-clicking a table cell or QM detail opens its complete text in a
+scrollable, read-only dialog. Action buttons retain their natural widths in
+horizontal toolbars that wrap on narrower windows.
+
+Each result table has a details panel that follows its single selected row.
+It shows the existing investigation reason and a short status-based
+recommendation without changing investigation or backup decisions. Clearing
+the selection or invalidating the preview clears the panel.
 
 Status text keeps its original wording and is also colored for readability:
 green for ready or successful states, orange for review states, red for

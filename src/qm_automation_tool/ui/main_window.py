@@ -3,9 +3,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import (
     QEvent,
-    QModelIndex,
     QObject,
-    QSize,
     Qt,
     QThread,
     QTimer,
@@ -13,9 +11,10 @@ from PyQt6.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QColor, QCloseEvent, QDesktopServices, QPalette
+from PyQt6.QtGui import QColor, QCloseEvent, QDesktopServices, QMouseEvent, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -27,10 +26,9 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QProgressBar,
+    QPlainTextEdit,
     QScrollArea,
     QSizePolicy,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -46,6 +44,7 @@ from qm_automation_tool.services.pm_validation import PmFolderValidator
 from qm_automation_tool.services.report_detection import ReportDetectionService
 from qm_automation_tool.services.report_name import ReportNameResult, ReportNameService
 from qm_automation_tool.services.batch_qm_investigation import (
+    BatchInvestigationResult,
     ProjectValidationSnapshot,
     investigate_selected_projects,
 )
@@ -58,6 +57,7 @@ from qm_automation_tool.services.work_zip import (
     WorkZipResult,
     WorkZipService,
 )
+from qm_automation_tool.ui.layout_helpers import FlowLayout, WordWrapDelegate
 
 _STATUS_COLORS = {
     "Success": ("#176b38", "#6fdc97"),
@@ -76,18 +76,6 @@ _STATUS_COLORS = {
     "Already Backed Up": ("#125a9c", "#8dc8ff"),
     "Skip": ("#125a9c", "#8dc8ff"),
 }
-
-
-class _MetadataDelegate(QStyledItemDelegate):
-    def __init__(self, columns: set[int], parent: QTableWidget) -> None:
-        super().__init__(parent)
-        self.columns = columns
-
-    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        size = super().sizeHint(option, index)
-        if index.column() in self.columns:
-            size.setWidth(min(size.width(), 140))
-        return size
 
 
 def _status_color(widget: QWidget, status: str) -> QColor | None:
@@ -134,6 +122,70 @@ class _ValidationStatusLabel(QLabel):
         super().changeEvent(event)
         if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_plain_text"):
             self.setText(self._plain_text)
+
+
+class _DetailLabel(QLabel):
+    double_clicked = pyqtSignal()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        self.double_clicked.emit()
+        super().mouseDoubleClickEvent(event)
+
+
+class _ResultDetailsPanel(QGroupBox):
+    def __init__(self, *, backup_plan: bool) -> None:
+        super().__init__("Why? Selected Project Details")
+        self._backup_plan = backup_plan
+        layout = QVBoxLayout(self)
+        self.placeholder = QLabel("Select a row to see details.")
+        layout.addWidget(self.placeholder)
+        fields = ["Project Name", "Report Name"]
+        if backup_plan:
+            fields += ["Destination", "Decision", "ZIP Status"]
+        else:
+            fields.append("QM Status")
+        fields += ["Why?", "Recommended Action"]
+        self.fields: dict[str, QLabel] = {}
+        for field in fields:
+            label = QLabel()
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            label.hide()
+            layout.addWidget(label)
+            self.fields[field] = label
+
+    def set_result(self, result: BatchInvestigationResult | None) -> None:
+        self.placeholder.setVisible(result is None)
+        if result is None:
+            for label in self.fields.values():
+                label.clear()
+                label.hide()
+            return
+
+        values = {
+            "Project Name": result.project_name,
+            "Report Name": result.report_name or "None",
+            "QM Status": result.status,
+            "Destination": result.destination or "Unknown",
+            "Decision": result.decision,
+            "ZIP Status": result.zip_status,
+            "Why?": result.reason,
+            "Recommended Action": {
+                "Validation Failed": "Correct validation issues.",
+                "Already Backed Up": "No backup needed.",
+                "Backup Incomplete": "Review missing files.",
+                "Not Found": "Ready for backup.",
+                "Possible Matches": "Review suggested matches.",
+                "Investigation Error": (
+                    "Review the investigation details; refresh the QM cache if needed."
+                ),
+            }.get(result.status, "Review the investigation details."),
+        }
+        for field, label in self.fields.items():
+            separator = " " if field == "Why?" else ": "
+            label.setText(f"{field}{separator}{values[field]}")
+            label.show()
 
 
 def _validate_projects(
@@ -327,16 +379,14 @@ class MainWindow(QMainWindow):
 
         self.browse_button = QPushButton("Browse")
         self.refresh_button = QPushButton("Refresh")
-        source_actions_layout = QHBoxLayout()
+        self.validate_button = QPushButton("Validate Selected")
+        self.create_work_zip_button = QPushButton("Create Work ZIP")
+        source_actions_layout = FlowLayout()
         source_actions_layout.addWidget(self.browse_button)
         source_actions_layout.addWidget(self.refresh_button)
-        source_actions_layout.addStretch()
+        source_actions_layout.addWidget(self.validate_button)
+        source_actions_layout.addWidget(self.create_work_zip_button)
         source_layout.addLayout(source_actions_layout)
-
-        self.validate_button = QPushButton("Validate Selected")
-        source_layout.addWidget(self.validate_button)
-        self.create_work_zip_button = QPushButton("Create Work ZIP")
-        source_layout.addWidget(self.create_work_zip_button)
 
         source_layout.addWidget(QLabel("Search projects"))
         self.search_field = QLineEdit()
@@ -385,27 +435,29 @@ class MainWindow(QMainWindow):
         qm_root_layout.addWidget(self.qm_root_browse_button)
         qm_layout.addLayout(qm_root_layout)
         self.qm_cache_refresh_button = QPushButton("Refresh QM Folder Cache")
-        qm_layout.addWidget(self.qm_cache_refresh_button)
         self.qm_cache_status_label = QLabel("QM folder cache has not been loaded.")
-        qm_layout.addWidget(self.qm_cache_status_label)
 
         qm_layout.addWidget(QLabel("Report name to investigate"))
         self.qm_report_name_edit = QLineEdit()
         self.qm_report_name_edit.setPlaceholderText("Enter an exact report name")
         qm_layout.addWidget(self.qm_report_name_edit)
         self.qm_lookup_button = QPushButton("Investigate QM Destination")
-        qm_layout.addWidget(self.qm_lookup_button)
+        self.batch_qm_button = QPushButton("Investigate Selected Projects in QM")
+        qm_actions_layout = FlowLayout()
+        qm_actions_layout.addWidget(self.qm_cache_refresh_button)
+        qm_actions_layout.addWidget(self.qm_lookup_button)
+        qm_actions_layout.addWidget(self.batch_qm_button)
+        qm_layout.addLayout(qm_actions_layout)
+        qm_layout.addWidget(self.qm_cache_status_label)
         qm_layout.addWidget(QLabel("QM investigation results"))
         self.qm_status_label = QLabel("QM Status: Not investigated")
-        self.qm_matched_folder_label = QLabel("Matched Folder: None")
-        self.qm_missing_files_label = QLabel("Missing Files: None")
-        self.qm_similar_matches_label = QLabel("Similar Matches: None")
+        self.qm_matched_folder_label = _DetailLabel("Matched Folder: None")
+        self.qm_missing_files_label = _DetailLabel("Missing Files: None")
+        self.qm_similar_matches_label = _DetailLabel("Similar Matches: None")
         qm_layout.addWidget(self.qm_status_label)
         qm_layout.addWidget(self.qm_matched_folder_label)
         qm_layout.addWidget(self.qm_missing_files_label)
         qm_layout.addWidget(self.qm_similar_matches_label)
-        self.batch_qm_button = QPushButton("Investigate Selected Projects in QM")
-        qm_layout.addWidget(self.batch_qm_button)
         self.batch_qm_status_label = QLabel("No batch investigation performed.")
         qm_layout.addWidget(self.batch_qm_status_label)
         self.batch_qm_table = QTableWidget(0, 3)
@@ -414,6 +466,8 @@ class MainWindow(QMainWindow):
         )
         self.batch_qm_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         qm_layout.addWidget(self.batch_qm_table)
+        self.batch_details_panel = _ResultDetailsPanel(backup_plan=False)
+        qm_layout.addWidget(self.batch_details_panel)
         layout.addWidget(qm_group)
 
         preview_group = QGroupBox("Backup Plan Preview")
@@ -429,14 +483,28 @@ class MainWindow(QMainWindow):
         )
         self.backup_plan_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         preview_layout.addWidget(self.backup_plan_table)
+        self.backup_details_panel = _ResultDetailsPanel(backup_plan=True)
+        preview_layout.addWidget(self.backup_details_panel)
         layout.addWidget(preview_group)
 
         self._configure_result_tables()
         for label in content_widget.findChildren(QLabel):
             label.setWordWrap(True)
-        for button in content_widget.findChildren(QPushButton):
+        buttons = content_widget.findChildren(QPushButton)
+        button_height = max(button.sizeHint().height() for button in buttons)
+        for button in buttons:
             button.setMinimumWidth(90)
+            button.setFixedHeight(button_height)
             button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        for label in (
+            self.qm_matched_folder_label,
+            self.qm_missing_files_label,
+            self.qm_similar_matches_label,
+        ):
+            label.setToolTip("Double-click to view full details.")
+            label.double_clicked.connect(
+                lambda detail=label: self._show_details("QM investigation details", detail.text())
+            )
 
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
@@ -502,6 +570,8 @@ class MainWindow(QMainWindow):
     def clear_batch_preview(self) -> None:
         self.batch_qm_table.setRowCount(0)
         self.backup_plan_table.setRowCount(0)
+        self.batch_details_panel.set_result(None)
+        self.backup_details_panel.set_result(None)
         self.batch_qm_status_label.setText("Batch investigation not current.")
         self.backup_summary_label.setText(
             "No backup summary. Investigate selected projects first."
@@ -511,50 +581,116 @@ class MainWindow(QMainWindow):
         self._row_resize_timer = QTimer(self)
         self._row_resize_timer.setSingleShot(True)
         self._row_resize_timer.timeout.connect(self._resize_result_rows)
-        for table, metadata in (
-            (self.batch_qm_table, {1}),
-            (self.backup_plan_table, {1, 2}),
+        self._column_fit_timer = QTimer(self)
+        self._column_fit_timer.setSingleShot(True)
+        self._column_fit_timer.timeout.connect(self._fit_default_columns)
+        self._adjusting_columns = False
+        self._custom_columns: dict[QTableWidget, set[int]] = {
+            self.batch_qm_table: set(),
+            self.backup_plan_table: set(),
+        }
+        for table, panel in (
+            (self.batch_qm_table, self.batch_details_panel),
+            (self.backup_plan_table, self.backup_details_panel),
         ):
             table.setWordWrap(True)
+            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
             table.setTextElideMode(Qt.TextElideMode.ElideNone)
-            table.setItemDelegate(_MetadataDelegate(metadata, table))
+            table.setItemDelegate(WordWrapDelegate({1}, table))
             table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-            table.horizontalHeader().sectionResized.connect(self._schedule_result_row_resize)
-            table.horizontalHeader().setSectionResizeMode(
-                0, QHeaderView.ResizeMode.Stretch
+            header = table.horizontalHeader()
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            header.setStretchLastSection(False)
+            header.sectionResized.connect(
+                lambda index, *_, current=table: self._on_column_resized(current, index)
             )
-            for column in metadata:
-                table.horizontalHeader().setSectionResizeMode(
-                    column, QHeaderView.ResizeMode.ResizeToContents
+            table.viewport().installEventFilter(self)
+            table.cellDoubleClicked.connect(
+                lambda row, column, current=table: self._show_cell_details(current, row, column)
+            )
+            table.itemSelectionChanged.connect(
+                lambda current=table, details=panel: self._update_result_details(current, details)
+            )
+        self._column_fit_timer.start(0)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize and any(
+            watched is table.viewport() for table in self._custom_columns
+        ):
+            self._column_fit_timer.start(0)
+        return super().eventFilter(watched, event)
+
+    def _on_column_resized(self, table: QTableWidget, column: int) -> None:
+        if not self._adjusting_columns:
+            self._custom_columns[table].add(column)
+        self._row_resize_timer.start(0)
+
+    def _fit_default_columns(self) -> None:
+        self._adjusting_columns = True
+        try:
+            for table, weights in (
+                (self.batch_qm_table, (5, 3, 2)),
+                (self.backup_plan_table, (4, 3, 3, 2, 6, 2)),
+            ):
+                metrics = table.fontMetrics()
+                report_width = metrics.horizontalAdvance("10379936-A-15-A") + 16
+                if table is self.batch_qm_table:
+                    minimums = (45, report_width, 85)
+                else:
+                    minimums = (45, report_width, 45, 65, 60, 65)
+                custom = self._custom_columns[table]
+                remaining_columns = [i for i in range(len(weights)) if i not in custom]
+                if not remaining_columns:
+                    continue
+                available = table.viewport().width() - sum(
+                    table.columnWidth(i) for i in custom
                 )
-
-        batch_header = self.batch_qm_table.horizontalHeader()
-        batch_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        batch_status_width = max(
-            self.batch_qm_table.fontMetrics().horizontalAdvance(status)
-            for status in ("Already Backed Up", "Backup Incomplete", "Investigation Error")
-        )
-        self.batch_qm_table.setColumnWidth(2, min(batch_status_width + 24, 150))
-
-        plan_header = self.backup_plan_table.horizontalHeader()
-        plan_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        plan_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        plan_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        metrics = self.backup_plan_table.fontMetrics()
-        self.backup_plan_table.setColumnWidth(
-            3, min(metrics.horizontalAdvance("Will Backup") + 24, 110)
-        )
-        self.backup_plan_table.setColumnWidth(
-            5, min(metrics.horizontalAdvance("ZIP Available") + 24, 120)
-        )
-
-    @pyqtSlot()
-    def _schedule_result_row_resize(self) -> None:
+                minimum_total = sum(minimums[i] for i in remaining_columns)
+                use_minimums = minimum_total <= available
+                if use_minimums:
+                    available -= minimum_total
+                remaining_weight = sum(weights[i] for i in remaining_columns)
+                for column in remaining_columns:
+                    share = round(available * weights[column] / remaining_weight)
+                    width = minimums[column] + share if use_minimums else max(40, share)
+                    table.setColumnWidth(column, width)
+                    available -= share if use_minimums else width
+                    remaining_weight -= weights[column]
+        finally:
+            self._adjusting_columns = False
         self._row_resize_timer.start(0)
 
     def _resize_result_rows(self) -> None:
         self.batch_qm_table.resizeRowsToContents()
         self.backup_plan_table.resizeRowsToContents()
+
+    def _update_result_details(
+        self, table: QTableWidget, panel: _ResultDetailsPanel
+    ) -> None:
+        selected = table.selectionModel().selectedRows()
+        item = table.item(selected[0].row(), 0) if selected else None
+        result = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        panel.set_result(result if isinstance(result, BatchInvestigationResult) else None)
+
+    def _show_cell_details(self, table: QTableWidget, row: int, column: int) -> None:
+        item = table.item(row, column)
+        heading = table.horizontalHeaderItem(column)
+        if item is not None and heading is not None:
+            self._show_details(heading.text(), item.text())
+
+    def _show_details(self, title: str, text: str) -> None:
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(title)
+        dialog.resize(700, 400)
+        layout = QVBoxLayout(dialog)
+        detail = QPlainTextEdit()
+        detail.setReadOnly(True)
+        detail.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        detail.setPlainText(text)
+        layout.addWidget(detail)
+        dialog.open()
 
     def invalidate_source_validation(self) -> None:
         self._source_generation += 1
@@ -588,6 +724,8 @@ class MainWindow(QMainWindow):
             )
             for column, value in enumerate(batch_values):
                 item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, result)
                 if column == 2:
                     color = _status_color(self.batch_qm_table, value)
                     if color is not None:
@@ -595,6 +733,8 @@ class MainWindow(QMainWindow):
                 self.batch_qm_table.setItem(row, column, item)
             for column, value in enumerate(plan_values):
                 item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, result)
                 if column in (3, 5):
                     color = _status_color(self.backup_plan_table, value)
                     if color is not None:
