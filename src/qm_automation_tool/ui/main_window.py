@@ -161,7 +161,7 @@ class _ResultDetailsPanel(_DetailsPanel):
     def __init__(self, *, backup_plan: bool) -> None:
         fields = ["Project Name", "Report Name"]
         fields += ["Destination", "Decision", "ZIP Status"] if backup_plan else ["QM Status"]
-        fields += ["Why?", "Recommended Action"]
+        fields += ["QM State", "QM State Explanation", "Why?", "Recommended Action"]
         super().__init__("Why? Selected Project Details", fields)
 
     def set_result(self, result: BatchInvestigationResult | None) -> None:
@@ -175,8 +175,20 @@ class _ResultDetailsPanel(_DetailsPanel):
             "Destination": result.destination or "Unknown",
             "Decision": result.decision,
             "ZIP Status": result.zip_status,
+            "QM State": result.qm_state or "Not classified",
+            "QM State Explanation": result.qm_state_reason,
             "Why?": result.reason,
             "Recommended Action": {
+                "NEW_REPORT": "Review the new report for backup.",
+                "EMPTY_QM_FOLDER": "Review the empty QM folder.",
+                "COMPLETE_BACKUP": "No backup needed.",
+                "PARTIAL_BACKUP": "Review missing files.",
+                "MISSING_REVISIONS": "Review missing report revisions.",
+                "CONFLICT": "Review differing report files.",
+                "INVALID_PROJECT": "Correct validation issues.",
+            }.get(result.qm_state or "", (
+                "Review investigation details before proceeding."
+                if result.qm_state_reason else {
                 "Validation Failed": "Correct validation issues.",
                 "Already Backed Up": "No backup needed.",
                 "Backup Incomplete": "Review missing files.",
@@ -185,7 +197,8 @@ class _ResultDetailsPanel(_DetailsPanel):
                 "Investigation Error": (
                     "Review the investigation details; refresh the QM cache if needed."
                 ),
-            }.get(result.status, "Review the investigation details."),
+                }.get(result.status, "Review the investigation details.")
+            )),
         }
         self.set_values(values)
 
@@ -285,7 +298,9 @@ def _validate_projects(
                 result.project_name, "Report Files", "Error", "Reports folder missing",
             ))
 
-        snapshots[result.project_name] = ProjectValidationSnapshot(result, name_result)
+        snapshots[result.project_name] = ProjectValidationSnapshot(
+            result, name_result, report_result.report_paths
+        )
     return results, rows, snapshots
 
 
@@ -502,9 +517,9 @@ class MainWindow(QMainWindow):
         qm_layout.addWidget(self.qm_similar_matches_label)
         self.batch_qm_status_label = QLabel("No batch investigation performed.")
         qm_layout.addWidget(self.batch_qm_status_label)
-        self.batch_qm_table = QTableWidget(0, 3)
+        self.batch_qm_table = QTableWidget(0, 4)
         self.batch_qm_table.setHorizontalHeaderLabels(
-            ["Project Name", "Report Name", "QM Status"]
+            ["Project Name", "Report Name", "QM Status", "QM State"]
         )
         self.batch_qm_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         qm_layout.addWidget(self.batch_qm_table)
@@ -686,7 +701,7 @@ class MainWindow(QMainWindow):
         try:
             for table, weights in (
                 (self.validation_table, (4, 3, 2, 6)),
-                (self.batch_qm_table, (5, 3, 2)),
+                (self.batch_qm_table, (5, 3, 2, 3)),
                 (self.backup_plan_table, (4, 3, 3, 2, 6, 2)),
             ):
                 metrics = table.fontMetrics()
@@ -694,7 +709,7 @@ class MainWindow(QMainWindow):
                 if table is self.validation_table:
                     minimums = (45, 70, 60, 90)
                 elif table is self.batch_qm_table:
-                    minimums = (45, report_width, 85)
+                    minimums = (45, report_width, 85, 100)
                 else:
                     minimums = (45, report_width, 45, 65, 60, 65)
                 custom = self._custom_columns[table]
@@ -809,7 +824,10 @@ class MainWindow(QMainWindow):
         self.batch_qm_table.setRowCount(len(results))
         self.backup_plan_table.setRowCount(len(results))
         for row, result in enumerate(results):
-            batch_values = (result.project_name, result.report_name or "None", result.status)
+            batch_values = (
+                result.project_name, result.report_name or "None",
+                result.status, result.qm_state or "Not classified",
+            )
             plan_values = (
                 result.project_name,
                 result.report_name or "None",

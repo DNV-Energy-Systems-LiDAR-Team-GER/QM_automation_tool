@@ -9,6 +9,7 @@ from qm_automation_tool.services.qm_destination_lookup import (
     QmDestinationLookupService,
 )
 from qm_automation_tool.services.report_name import ReportNameResult
+from qm_automation_tool.services.qm_state import classify_qm_state
 from qm_automation_tool.services.work_zip import WorkZipResult
 
 
@@ -16,6 +17,7 @@ from qm_automation_tool.services.work_zip import WorkZipResult
 class ProjectValidationSnapshot:
     structure: ProjectValidationResult
     report_name: ReportNameResult | None
+    report_paths: tuple[Path, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,8 @@ class BatchInvestigationResult:
     decision: str
     reason: str
     zip_status: str
+    qm_state: str | None = None
+    qm_state_reason: str = ""
 
 
 def investigate_selected_projects(
@@ -69,6 +73,7 @@ def investigate_selected_projects(
         status = "Validation Failed"
         destination = None
         decision = "Blocked"
+        lookup = None
         if validation is None:
             reason = "Project has not been validated; validate it first."
         elif validation.structure.status != "Success":
@@ -106,6 +111,10 @@ def investigate_selected_projects(
             else:
                 status = "Investigation Error"
 
+        qm_state, qm_state_reason = classify_qm_state(
+            status, report_name, validation.report_paths if validation else None,
+            lookup, Path(destination) if destination else None,
+        )
         results.append(
             BatchInvestigationResult(
                 project_name,
@@ -115,6 +124,8 @@ def investigate_selected_projects(
                 decision,
                 reason,
                 zip_status,
+                qm_state,
+                qm_state_reason,
             )
         )
     return results

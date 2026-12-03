@@ -449,6 +449,33 @@ def test_selected_row_details_update_and_clear(app, monkeypatch, table_name, pan
     window.close()
 
 
+def test_qm_state_is_shown_without_changing_legacy_status_or_decision(app, monkeypatch):
+    window = MainWindow()
+    window.selected_project_names = {"A"}
+    result = BatchInvestigationResult(
+        "A", "Report", "Already Backed Up", r"J:\QM\Report", "Skip",
+        "All required backup files are present.", "ZIP Required",
+        "CONFLICT", "Matching report files differ: Report.pdf",
+    )
+    monkeypatch.setattr(
+        main_window_module, "investigate_selected_projects", lambda *args: [result]
+    )
+    window.investigate_selected_in_qm()
+    assert table_rows(window.batch_qm_table)[0][2:] == ["Already Backed Up", "CONFLICT"]
+    assert table_rows(window.backup_plan_table)[0][3] == "Skip"
+    for table, panel in (
+        (window.batch_qm_table, window.batch_details_panel),
+        (window.backup_plan_table, window.backup_details_panel),
+    ):
+        table.selectRow(0)
+        assert panel.fields["QM State"].text() == "QM State: CONFLICT"
+        assert "Matching report files differ" in panel.fields["QM State Explanation"].text()
+        assert panel.fields["Recommended Action"].text() == (
+            "Recommended Action: Review differing report files."
+        )
+    window.close()
+
+
 @pytest.mark.parametrize(
     ("status", "reason", "action"),
     [

@@ -175,6 +175,27 @@ status. Similar or multiple exact matches are suggestions only, and lookup
 errors are surfaced without treating them as a missing destination.
 Projects sharing a report name reuse one lookup result within the batch.
 
+## QM State Classification
+
+The batch result also displays a separate QM state; existing statuses and
+preview decisions remain unchanged. Validation caches the paths of detected
+reports, and the existing exact-folder lookup retains its inspected file names.
+Classification does not rescan either root or select similar matches.
+
+Detected PDF and DOCX names beginning with the report name are relevant;
+names other than the exact base PDF and DOCX are treated as revisions.
+The base PDF and an accepted work ZIP are required; a DOCX is required only
+when the project contains one. Matching report filenames are compared
+case-insensitively and their contents are read in bounded chunks. ZIP content
+is not compared. Conflict takes precedence over missing revisions, which take
+precedence over a partial backup. A folder without relevant reports or ZIPs
+is empty; a valid report without an exact or similar folder is new.
+
+Ambiguous matches, unavailable file information, duplicate matching names,
+and read errors are shown as not classified, with an explanation. File
+comparisons run during batch investigation and may take time on network
+drives. Results reflect the observed files and do not authorize any writes.
+
 ## Backup Plan Preview
 
 The preview shows each selected project's report, known destination, decision,

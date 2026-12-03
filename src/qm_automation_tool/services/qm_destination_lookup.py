@@ -23,6 +23,7 @@ class QmDestinationLookupResult:
     missing_files: tuple[str, ...] = ()
     similar_matches: tuple[str, ...] = ()
     message: str = ""
+    existing_files: tuple[str, ...] | None = None
 
     @property
     def matched_folder(self) -> str | None:
@@ -128,11 +129,12 @@ class QmDestinationLookupService:
         folder_path = Path(self.cached_qm_root) / matched_folder
         try:
             with os.scandir(folder_path) as entries:
-                existing_files = {
-                    entry.name.casefold()
+                file_names = tuple(
+                    entry.name
                     for entry in entries
                     if entry.is_file(follow_symlinks=False)
-                }
+                )
+                existing_files = {name.casefold() for name in file_names}
         except OSError as error:
             return QmDestinationLookupResult(
                 "Error",
@@ -163,9 +165,11 @@ class QmDestinationLookupService:
                 matched_folders=(matched_folder,),
                 missing_files=missing_files,
                 message="The matched folder is missing required backup files.",
+                existing_files=file_names,
             )
         return QmDestinationLookupResult(
             "Already Backed Up",
             matched_folders=(matched_folder,),
             message="All required backup files are present.",
+            existing_files=file_names,
         )
