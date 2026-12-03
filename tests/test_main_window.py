@@ -6,9 +6,12 @@ import os
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import QThread
+from PyQt6.QtCore import QThread, Qt
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QApplication, QFileDialog, QGroupBox, QScrollArea
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QGroupBox, QHeaderView, QPlainTextEdit, QScrollArea,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -28,6 +31,14 @@ def wait_for_zip(window):
         window._zip_thread.wait(10)
         QApplication.processEvents()
     assert not window._zip_operation_active
+
+
+def validation_messages(window):
+    messages = []
+    for row in range(window.validation_table.rowCount()):
+        window.validation_table.selectRow(row)
+        messages.append(window.validation_details_panel.fields["Details"].text())
+    return "\n".join(messages)
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +93,7 @@ def test_workflows_are_grouped_in_source_then_qm_order(app):
         window.project_list
     )
     assert source_layout.indexOf(window.project_list) < source_layout.indexOf(
-        window.validation_label
+        window.validation_table
     )
     qm_actions = next(
         qm_layout.itemAt(i).layout()
@@ -151,6 +162,8 @@ def test_create_work_zip_validates_selected_project_first(
     assert "ZIP created:" in window.active_zip_label.text()
     assert window.open_zip_location_button.isEnabled()
     assert "Project A" in window.validation_snapshots
+    assert window.validation_table.rowCount() == 3
+    assert "No MSG file found" in validation_messages(window)
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
     window.open_zip_location_button.click()
@@ -331,7 +344,8 @@ def test_zip_worker_does_not_restore_validation_after_source_changes(
     wait_for_zip(window)
 
     assert not window.validation_snapshots
-    assert window.validation_label.text() == "No projects validated."
+    assert window.validation_empty_label.text() == "No projects validated."
+    assert window.validation_table.rowCount() == 0
     window.close()
 
 
@@ -617,8 +631,8 @@ def test_validate_selected_project_displays_success(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Success"
-    assert "Warning: Project A - No MSG file found" in window.validation_label.text()
-    assert "Warning: Project A - No PDF or DOCX report files found" in window.validation_label.text()
+    assert "Warning: Project A - No MSG file found" in validation_messages(window)
+    assert "Warning: Project A - No PDF or DOCX report files found" in validation_messages(window)
     window.close()
 
 
@@ -635,8 +649,8 @@ def test_validate_selected_project_displays_missing_folders(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Error"
-    assert "Error: Project A - missing 06_Work, 07_Reports" in window.validation_label.text()
-    assert "Error: Project A - Reports folder missing" in window.validation_label.text()
+    assert "Error: Project A - missing 06_Work, 07_Reports" in validation_messages(window)
+    assert "Error: Project A - Reports folder missing" in validation_messages(window)
     window.close()
 
 
@@ -656,8 +670,8 @@ def test_validate_selected_project_displays_msg_success(app, tmp_path):
 
     assert len(results) == 1
     assert results[0].status == "Success"
-    assert "Success: Project A - MSG file found (1)" in window.validation_label.text()
-    assert "Warning: Project A - No PDF or DOCX report files found" in window.validation_label.text()
+    assert "Success: Project A - MSG file found (1)" in validation_messages(window)
+    assert "Warning: Project A - No PDF or DOCX report files found" in validation_messages(window)
     window.close()
 
 
@@ -680,10 +694,10 @@ def test_validate_selected_project_displays_report_files(app, tmp_path):
 
     assert len(results) == 1
     assert "Report files found: Validation Report.docx, Validation Report.pdf" in (
-        window.validation_label.text()
+        validation_messages(window)
     )
     assert "Report name determined: Validation Report" in (
-        window.validation_label.text()
+        validation_messages(window)
     )
     window.close()
 
@@ -702,6 +716,94 @@ def test_validate_selected_project_displays_no_report_name(app, tmp_path):
 
     assert (
         "Warning: Project A - No report name could be determined"
-        in window.validation_label.text()
+        in validation_messages(window)
     )
+    window.close()
+
+
+def test_validation_table_counts_selection_and_empty_state(app, tmp_path):
+    complete = tmp_path / "Project A"
+    pm = complete / "01_PM"
+    pm.mkdir(parents=True)
+    (pm / "notes.msg").write_text("msg")
+    (complete / "06_Work").mkdir()
+    reports = complete / "07_Reports"
+    reports.mkdir()
+    (reports / "Report A.pdf").write_text("pdf")
+    (reports / "Report B.pdf").write_text("pdf")
+    (tmp_path / "Project B").mkdir()
+
+    window = MainWindow()
+    assert window.validation_table.rowCount() == 0
+    assert window.validation_empty_label.text() == "No projects validated."
+    assert all(label.text().endswith(": 0") for label in window.validation_counts.values())
+    assert window.validate_selected_projects() == []
+    assert window.validation_empty_label.text() == "No projects selected."
+    window.set_source_folder(tmp_path)
+    for row in range(window.project_list.count()):
+        window.project_list.item(row).setSelected(True)
+    window.validate_selected_projects()
+    table = window.validation_table
+    assert [
+        tuple(table.item(row, column).text() for column in range(4))
+        for row in range(table.rowCount())
+    ] == [
+        ("Project A", "MSG File", "Success", "MSG file found (1)"),
+        ("Project A", "Report Files", "Success", "Report files found: Report A.pdf, Report B.pdf"),
+        ("Project A", "Report Name", "Warning", "Multiple candidate names found: Report A, Report B"),
+        ("Project B", "Project Structure", "Error", "missing 01_PM, 06_Work, 07_Reports"),
+        ("Project B", "Report Files", "Error", "Reports folder missing"),
+    ]
+    assert [window.validation_counts[status].text() for status in ("Success", "Warning", "Error")] == [
+        "Success: 2", "Warning: 1", "Error: 2",
+    ]
+    table.selectRow(2)
+    fields = window.validation_details_panel.fields
+    assert fields["Project"].text() == "Project: Project A"
+    assert fields["Validation Check"].text() == "Validation Check: Report Name"
+    assert fields["Result"].text() == "Result: Warning"
+    assert fields["Details"].text() == (
+        "Details: Warning: Project A - Multiple candidate names found: Report A, Report B"
+    )
+    assert fields["Recommended Action"].text() == "Recommended Action: Review the validation details."
+    table.selectRow(3)
+    assert fields["Project"].text() == "Project: Project B"
+    assert fields["Recommended Action"].text() == "Recommended Action: Correct the validation issues."
+    table.clearSelection()
+    assert all(not label.text() for label in fields.values())
+    window.source_path_edit.setText(str(tmp_path / "other"))
+    assert table.rowCount() == 0
+    assert all(label.text().endswith(": 0") for label in window.validation_counts.values())
+    window.close()
+
+
+def test_validation_long_summary_full_details_and_table_interactions(app):
+    from qm_automation_tool.ui.main_window import _ValidationDisplayRow
+
+    window = MainWindow()
+    window.show()
+    summary = "Report files found: " + "file.pdf, " * 40
+    window._display_validation_results([
+        _ValidationDisplayRow("Project A", "Report Files", "Success", summary)
+    ])
+    table = window.validation_table
+    assert table.item(0, 3).text().endswith("...")
+    assert all(
+        table.horizontalHeader().sectionResizeMode(i) == QHeaderView.ResizeMode.Interactive
+        for i in range(table.columnCount())
+    )
+    table.selectRow(0)
+    assert summary in window.validation_details_panel.fields["Details"].text()
+    window.centralWidget().ensureWidgetVisible(table)
+    for _ in range(3):
+        app.processEvents()
+    rect = table.visualItemRect(table.item(0, 3)).intersected(table.viewport().rect())
+    assert not rect.isEmpty()
+    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    app.processEvents()
+    dialog = window.findChild(QDialog)
+    assert dialog is not None
+    assert dialog.findChild(QPlainTextEdit).toPlainText() == summary
+    dialog.close()
     window.close()

@@ -1,4 +1,4 @@
-from html import escape
+from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import (
@@ -87,41 +87,37 @@ def _status_color(widget: QWidget, status: str) -> QColor | None:
     return QColor(pair[1] if dark else pair[0])
 
 
-class _ValidationStatusLabel(QLabel):
-    def __init__(self, text: str) -> None:
-        super().__init__(text)
-        self._plain_text = text
+@dataclass(frozen=True)
+class _ValidationDisplayRow:
+    project: str
+    check: str
+    status: str
+    summary: str
 
-    def setText(self, text: str) -> None:
-        self._plain_text = text
-        lines = []
-        has_status = False
-        for line in text.split("\n"):
-            status, separator, _ = line.partition(":")
-            color = (
-                _status_color(self, status)
-                if separator and status in ("Success", "Warning", "Error")
-                else None
-            )
-            safe_line = escape(line)
-            if color is not None:
-                has_status = True
-                safe_line = f'<span style="color: {color.name()}">{safe_line}</span>'
-            lines.append(safe_line)
-        if has_status:
-            self.setTextFormat(Qt.TextFormat.RichText)
-            super().setText("<br>".join(lines))
-        else:
-            self.setTextFormat(Qt.TextFormat.PlainText)
-            super().setText(text)
+    @property
+    def details(self) -> str:
+        return f"{self.status}: {self.project} - {self.summary}"
 
-    def text(self) -> str:
-        return self._plain_text
+
+class _StatusCountLabel(QLabel):
+    def __init__(self, status: str) -> None:
+        super().__init__(f"{status}: 0")
+        self._status = status
+        self._update_color()
+
+    def _update_color(self) -> None:
+        color = _status_color(self, self._status)
+        if color is not None:
+            palette = self.palette()
+            palette.setColor(QPalette.ColorRole.WindowText, color)
+            self.setPalette(palette)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_plain_text"):
-            self.setText(self._plain_text)
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_status"):
+            color = _status_color(self, self._status)
+            if color is not None and self.palette().color(QPalette.ColorRole.WindowText) != color:
+                self._update_color()
 
 
 class _DetailLabel(QLabel):
@@ -132,19 +128,12 @@ class _DetailLabel(QLabel):
         super().mouseDoubleClickEvent(event)
 
 
-class _ResultDetailsPanel(QGroupBox):
-    def __init__(self, *, backup_plan: bool) -> None:
-        super().__init__("Why? Selected Project Details")
-        self._backup_plan = backup_plan
+class _DetailsPanel(QGroupBox):
+    def __init__(self, title: str, fields: list[str]) -> None:
+        super().__init__(title)
         layout = QVBoxLayout(self)
         self.placeholder = QLabel("Select a row to see details.")
         layout.addWidget(self.placeholder)
-        fields = ["Project Name", "Report Name"]
-        if backup_plan:
-            fields += ["Destination", "Decision", "ZIP Status"]
-        else:
-            fields.append("QM Status")
-        fields += ["Why?", "Recommended Action"]
         self.fields: dict[str, QLabel] = {}
         for field in fields:
             label = QLabel()
@@ -155,14 +144,30 @@ class _ResultDetailsPanel(QGroupBox):
             layout.addWidget(label)
             self.fields[field] = label
 
-    def set_result(self, result: BatchInvestigationResult | None) -> None:
-        self.placeholder.setVisible(result is None)
-        if result is None:
+    def set_values(self, values: dict[str, str] | None) -> None:
+        self.placeholder.setVisible(values is None)
+        if values is None:
             for label in self.fields.values():
                 label.clear()
                 label.hide()
             return
+        for field, label in self.fields.items():
+            separator = " " if field == "Why?" else ": "
+            label.setText(f"{field}{separator}{values[field]}")
+            label.show()
 
+
+class _ResultDetailsPanel(_DetailsPanel):
+    def __init__(self, *, backup_plan: bool) -> None:
+        fields = ["Project Name", "Report Name"]
+        fields += ["Destination", "Decision", "ZIP Status"] if backup_plan else ["QM Status"]
+        fields += ["Why?", "Recommended Action"]
+        super().__init__("Why? Selected Project Details", fields)
+
+    def set_result(self, result: BatchInvestigationResult | None) -> None:
+        if result is None:
+            self.set_values(None)
+            return
         values = {
             "Project Name": result.project_name,
             "Report Name": result.report_name or "None",
@@ -182,10 +187,31 @@ class _ResultDetailsPanel(QGroupBox):
                 ),
             }.get(result.status, "Review the investigation details."),
         }
-        for field, label in self.fields.items():
-            separator = " " if field == "Why?" else ": "
-            label.setText(f"{field}{separator}{values[field]}")
-            label.show()
+        self.set_values(values)
+
+
+class _ValidationDetailsPanel(_DetailsPanel):
+    def __init__(self) -> None:
+        super().__init__(
+            "Validation Details",
+            ["Project", "Validation Check", "Result", "Details", "Recommended Action"],
+        )
+
+    def set_result(self, result: _ValidationDisplayRow | None) -> None:
+        if result is None:
+            self.set_values(None)
+            return
+        self.set_values({
+            "Project": result.project,
+            "Validation Check": result.check,
+            "Result": result.status,
+            "Details": result.details,
+            "Recommended Action": {
+                "Success": "No action needed.",
+                "Warning": "Review the validation details.",
+                "Error": "Correct the validation issues.",
+            }[result.status],
+        })
 
 
 def _validate_projects(
@@ -195,13 +221,13 @@ def _validate_projects(
     pm_validator: PmFolderValidator,
     report_detector: ReportDetectionService,
     report_name_service: ReportNameService,
-) -> tuple[list[ProjectValidationResult], list[str], dict[str, ProjectValidationSnapshot]]:
+) -> tuple[list[ProjectValidationResult], list[_ValidationDisplayRow], dict[str, ProjectValidationSnapshot]]:
     results = []
     for project_name in sorted(project_names, key=str.casefold):
         project_path = source_root / project_name
         results.append(validator.validate(project_path))
 
-    lines = []
+    rows = []
     snapshots = {}
     for result in results:
         project_path = source_root / result.project_name
@@ -211,61 +237,61 @@ def _validate_projects(
         if result.status == "Success":
             pm_result = pm_validator.validate(project_path)
             if pm_result.status == "Success":
-                lines.append(
-                    f"Success: {result.project_name} - "
-                    f"MSG file found ({pm_result.msg_count})"
-                )
+                rows.append(_ValidationDisplayRow(
+                    result.project_name, "MSG File", "Success",
+                    f"MSG file found ({pm_result.msg_count})",
+                ))
             else:
-                lines.append(
-                    f"Warning: {result.project_name} - No MSG file found"
-                )
+                rows.append(_ValidationDisplayRow(
+                    result.project_name, "MSG File", "Warning", "No MSG file found",
+                ))
         else:
             missing = ", ".join(result.missing_folders)
-            lines.append(
-                f"Error: {result.project_name} - missing {missing}"
-            )
+            rows.append(_ValidationDisplayRow(
+                result.project_name, "Project Structure", "Error", f"missing {missing}",
+            ))
 
         if report_result.status == "Success":
             report_names = ", ".join(report_result.report_files)
-            lines.append(
-                f"Success: {result.project_name} - "
-                f"Report files found: {report_names}"
-            )
+            rows.append(_ValidationDisplayRow(
+                result.project_name, "Report Files", "Success",
+                f"Report files found: {report_names}",
+            ))
             name_result = report_name_service.determine(
                 report_result.report_files
             )
             if name_result.status == "Success":
-                lines.append(
-                    f"Success: {result.project_name} - "
-                    f"Report name determined: {name_result.report_name}"
-                )
+                rows.append(_ValidationDisplayRow(
+                    result.project_name, "Report Name", "Success",
+                    f"Report name determined: {name_result.report_name}",
+                ))
             else:
                 candidate_names = ", ".join(name_result.candidates)
-                lines.append(
-                    f"Warning: {result.project_name} - "
-                    f"Multiple candidate names found: {candidate_names}"
-                )
+                rows.append(_ValidationDisplayRow(
+                    result.project_name, "Report Name", "Warning",
+                    f"Multiple candidate names found: {candidate_names}",
+                ))
         elif report_result.status == "Warning":
-            lines.append(
-                f"Warning: {result.project_name} - "
-                "No PDF or DOCX report files found"
-            )
-            lines.append(
-                f"Warning: {result.project_name} - "
-                "No report name could be determined"
-            )
+            rows.append(_ValidationDisplayRow(
+                result.project_name, "Report Files", "Warning",
+                "No PDF or DOCX report files found",
+            ))
+            rows.append(_ValidationDisplayRow(
+                result.project_name, "Report Name", "Warning",
+                "No report name could be determined",
+            ))
         else:
-            lines.append(
-                f"Error: {result.project_name} - Reports folder missing"
-            )
+            rows.append(_ValidationDisplayRow(
+                result.project_name, "Report Files", "Error", "Reports folder missing",
+            ))
 
         snapshots[result.project_name] = ProjectValidationSnapshot(result, name_result)
-    return results, lines, snapshots
+    return results, rows, snapshots
 
 
 class WorkZipWorker(QObject):
     progress = pyqtSignal(str, int)
-    validation_completed = pyqtSignal(str, object)
+    validation_completed = pyqtSignal(object, object)
     zip_created = pyqtSignal(object)
     completed = pyqtSignal(str)
     failed = pyqtSignal(str)
@@ -293,7 +319,7 @@ class WorkZipWorker(QObject):
     @pyqtSlot()
     def run(self) -> None:
         try:
-            validation_results, validation_lines, snapshots = _validate_projects(
+            validation_results, validation_rows, snapshots = _validate_projects(
                 self.project_names,
                 self.source_root,
                 self.validator,
@@ -301,7 +327,7 @@ class WorkZipWorker(QObject):
                 self.report_detector,
                 self.report_name_service,
             )
-            self.validation_completed.emit("\n".join(validation_lines), snapshots)
+            self.validation_completed.emit(validation_rows, snapshots)
             messages: list[str] = []
             created_count = 0
 
@@ -407,8 +433,24 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("Select a source project root.")
         source_layout.addWidget(self.status_label)
         source_layout.addWidget(QLabel("Validation results"))
-        self.validation_label = _ValidationStatusLabel("No projects validated.")
-        source_layout.addWidget(self.validation_label)
+        validation_counts_layout = QHBoxLayout()
+        self.validation_counts = {
+            status: _StatusCountLabel(status) for status in ("Success", "Warning", "Error")
+        }
+        for label in self.validation_counts.values():
+            validation_counts_layout.addWidget(label)
+        validation_counts_layout.addStretch()
+        source_layout.addLayout(validation_counts_layout)
+        self.validation_empty_label = QLabel("No projects validated.")
+        source_layout.addWidget(self.validation_empty_label)
+        self.validation_table = QTableWidget(0, 4)
+        self.validation_table.setHorizontalHeaderLabels(
+            ["Project", "Validation Check", "Result", "Short Summary"]
+        )
+        self.validation_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        source_layout.addWidget(self.validation_table)
+        self.validation_details_panel = _ValidationDetailsPanel()
+        source_layout.addWidget(self.validation_details_panel)
         source_layout.addWidget(QLabel("Work ZIP results"))
         self.work_zip_results_label = QLabel("No ZIP packages created.")
         self.work_zip_results_label.setWordWrap(True)
@@ -586,18 +628,18 @@ class MainWindow(QMainWindow):
         self._column_fit_timer.timeout.connect(self._fit_default_columns)
         self._adjusting_columns = False
         self._custom_columns: dict[QTableWidget, set[int]] = {
+            self.validation_table: set(),
             self.batch_qm_table: set(),
             self.backup_plan_table: set(),
         }
-        for table, panel in (
-            (self.batch_qm_table, self.batch_details_panel),
-            (self.backup_plan_table, self.backup_details_panel),
-        ):
+        for table in self._custom_columns:
             table.setWordWrap(True)
             table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
             table.setTextElideMode(Qt.TextElideMode.ElideNone)
-            table.setItemDelegate(WordWrapDelegate({1}, table))
+            table.setItemDelegate(
+                WordWrapDelegate(set() if table is self.validation_table else {1}, table)
+            )
             table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             header = table.horizontalHeader()
             header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -609,9 +651,15 @@ class MainWindow(QMainWindow):
             table.cellDoubleClicked.connect(
                 lambda row, column, current=table: self._show_cell_details(current, row, column)
             )
+        self.validation_table.installEventFilter(self)
+        for table, panel in (
+            (self.batch_qm_table, self.batch_details_panel),
+            (self.backup_plan_table, self.backup_details_panel),
+        ):
             table.itemSelectionChanged.connect(
                 lambda current=table, details=panel: self._update_result_details(current, details)
             )
+        self.validation_table.itemSelectionChanged.connect(self._update_validation_details)
         self._column_fit_timer.start(0)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -619,6 +667,13 @@ class MainWindow(QMainWindow):
             watched is table.viewport() for table in self._custom_columns
         ):
             self._column_fit_timer.start(0)
+        if watched is self.validation_table and event.type() == QEvent.Type.PaletteChange:
+            for row in range(self.validation_table.rowCount()):
+                item = self.validation_table.item(row, 2)
+                if item is not None:
+                    color = _status_color(self.validation_table, item.text())
+                    if color is not None:
+                        item.setForeground(color)
         return super().eventFilter(watched, event)
 
     def _on_column_resized(self, table: QTableWidget, column: int) -> None:
@@ -630,12 +685,15 @@ class MainWindow(QMainWindow):
         self._adjusting_columns = True
         try:
             for table, weights in (
+                (self.validation_table, (4, 3, 2, 6)),
                 (self.batch_qm_table, (5, 3, 2)),
                 (self.backup_plan_table, (4, 3, 3, 2, 6, 2)),
             ):
                 metrics = table.fontMetrics()
                 report_width = metrics.horizontalAdvance("10379936-A-15-A") + 16
-                if table is self.batch_qm_table:
+                if table is self.validation_table:
+                    minimums = (45, 70, 60, 90)
+                elif table is self.batch_qm_table:
                     minimums = (45, report_width, 85)
                 else:
                     minimums = (45, report_width, 45, 65, 60, 65)
@@ -662,6 +720,7 @@ class MainWindow(QMainWindow):
         self._row_resize_timer.start(0)
 
     def _resize_result_rows(self) -> None:
+        self.validation_table.resizeRowsToContents()
         self.batch_qm_table.resizeRowsToContents()
         self.backup_plan_table.resizeRowsToContents()
 
@@ -677,7 +736,13 @@ class MainWindow(QMainWindow):
         item = table.item(row, column)
         heading = table.horizontalHeaderItem(column)
         if item is not None and heading is not None:
-            self._show_details(heading.text(), item.text())
+            text = item.text()
+            if table is self.validation_table and column == 3:
+                first = table.item(row, 0)
+                result = first.data(Qt.ItemDataRole.UserRole) if first is not None else None
+                if isinstance(result, _ValidationDisplayRow):
+                    text = result.summary
+            self._show_details(heading.text(), text)
 
     def _show_details(self, title: str, text: str) -> None:
         dialog = QDialog(self)
@@ -695,8 +760,39 @@ class MainWindow(QMainWindow):
     def invalidate_source_validation(self) -> None:
         self._source_generation += 1
         self.validation_snapshots.clear()
-        self.validation_label.setText("No projects validated.")
+        self._display_validation_results([], "No projects validated.")
         self.clear_batch_preview()
+
+    def _display_validation_results(
+        self, rows: list[_ValidationDisplayRow], empty_message: str = "No projects validated."
+    ) -> None:
+        self.validation_table.setRowCount(0)
+        self.validation_details_panel.set_result(None)
+        self.validation_empty_label.setText(empty_message)
+        self.validation_empty_label.setVisible(not rows)
+        for status, label in self.validation_counts.items():
+            label.setText(f"{status}: {sum(row.status == status for row in rows)}")
+        self.validation_table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            summary = row.summary if len(row.summary) <= 120 else row.summary[:117] + "..."
+            for column, value in enumerate((row.project, row.check, row.status, summary)):
+                item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, row)
+                if column == 2:
+                    color = _status_color(self.validation_table, value)
+                    if color is not None:
+                        item.setForeground(color)
+                self.validation_table.setItem(index, column, item)
+        self._row_resize_timer.start(0)
+
+    def _update_validation_details(self) -> None:
+        selected = self.validation_table.selectionModel().selectedRows()
+        item = self.validation_table.item(selected[0].row(), 0) if selected else None
+        row = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.validation_details_panel.set_result(
+            row if isinstance(row, _ValidationDisplayRow) else None
+        )
 
     def investigate_selected_in_qm(self) -> None:
         self.clear_batch_preview()
@@ -873,11 +969,11 @@ class MainWindow(QMainWindow):
 
     def validate_selected_projects(self) -> list:
         if not self.selected_project_names:
-            self.validation_label.setText("No projects selected.")
+            self._display_validation_results([], "No projects selected.")
             return []
 
         source_root = Path(self.source_path_edit.text().strip())
-        results, lines, snapshots = _validate_projects(
+        results, rows, snapshots = _validate_projects(
             list(self.selected_project_names),
             source_root,
             self.validator,
@@ -889,14 +985,14 @@ class MainWindow(QMainWindow):
         self.validation_snapshots.update(snapshots)
         self.clear_batch_preview()
 
-        self.validation_label.setText("\n".join(lines))
+        self._display_validation_results(rows)
         return results
 
     def create_work_zips_for_selected(self) -> None:
         if self._zip_operation_active:
             return
         if not self.selected_project_names:
-            self.validation_label.setText("No projects selected.")
+            self._display_validation_results([], "No projects selected.")
             self.work_zip_results_label.setText(
                 "No ZIP packages created. Select projects and validate them first."
             )
@@ -957,10 +1053,10 @@ class MainWindow(QMainWindow):
         )
 
     def _on_worker_validation(
-        self, lines: str, snapshots: dict[str, ProjectValidationSnapshot]
+        self, rows: list[_ValidationDisplayRow], snapshots: dict[str, ProjectValidationSnapshot]
     ) -> None:
         if self._zip_validation_generation == self._source_generation:
-            self.validation_label.setText(lines)
+            self._display_validation_results(rows)
             self.validation_snapshots.update(snapshots)
             self.clear_batch_preview()
 

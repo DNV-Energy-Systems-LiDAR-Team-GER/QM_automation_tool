@@ -63,6 +63,12 @@ It shows the existing investigation reason and a short status-based
 recommendation without changing investigation or backup decisions. Clearing
 the selection or invalidating the preview clears the panel.
 
+Validation results use the same table and details pattern. Each row represents
+an existing validation message; the success, warning, and error counters count
+checks rather than projects. Full messages remain available in the details
+panel, including when a table summary is shortened. ZIP-worker validation
+updates the same presentation without changing validation rules.
+
 Status text keeps its original wording and is also colored for readability:
 green for ready or successful states, orange for review states, red for
 blocked or error states, and blue for completed states. Colors adapt to the

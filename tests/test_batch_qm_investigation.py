@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
     QDialog, QHeaderView, QLabel, QPlainTextEdit, QPushButton, QSizePolicy,
     QStyleOptionViewItem,
 )
-from PyQt6.QtGui import QColor, QPalette, QTextDocument
+from PyQt6.QtGui import QColor, QPalette
 
 import qm_automation_tool.ui.main_window as main_window_module
 from qm_automation_tool.services.batch_qm_investigation import BatchInvestigationResult
@@ -624,26 +624,22 @@ def test_status_colors_preserve_text_and_follow_status_categories(app, monkeypat
     window.close()
 
 
-def test_validation_status_colors_preserve_plain_text_and_escape_markup(app):
+def test_validation_status_colors_and_plain_text(app):
     window = MainWindow()
-    text = (
-        "Success: Project <A> & B - MSG file found\n"
-        "Warning: Project A - No MSG file found\n"
-        "Error: Project B - missing 06_Work"
+    row_type = main_window_module._ValidationDisplayRow
+    window._display_validation_results([
+        row_type("Project <A> & B", "MSG File", "Success", "MSG file found"),
+        row_type("Project A", "MSG File", "Warning", "No MSG file found"),
+        row_type("Project B", "Project Structure", "Error", "missing 06_Work"),
+    ])
+    table = window.validation_table
+    table.selectRow(0)
+    assert window.validation_details_panel.fields["Details"].text() == (
+        "Details: Success: Project <A> & B - MSG file found"
     )
-    window.validation_label.setText(text)
-
-    def rendered_document():
-        document = QTextDocument()
-        document.setHtml(QLabel.text(window.validation_label))
-        return document
-
-    document = rendered_document()
-    assert window.validation_label.text() == text
-    assert document.toPlainText() == text
-    green = document.find("Success").charFormat().foreground().color()
-    orange = document.find("Warning").charFormat().foreground().color()
-    red = document.find("Error").charFormat().foreground().color()
+    green = table.item(0, 2).foreground().color()
+    orange = table.item(1, 2).foreground().color()
+    red = table.item(2, 2).foreground().color()
     assert green.green() > green.red()
     assert orange.red() > orange.green() > orange.blue()
     assert red.red() > red.green()
@@ -651,7 +647,9 @@ def test_validation_status_colors_preserve_plain_text_and_escape_markup(app):
     palette = QPalette(window.palette())
     palette.setColor(QPalette.ColorRole.Base, QColor("#202020"))
     window.setPalette(palette)
-    dark_green = rendered_document().find("Success").charFormat().foreground().color()
+    dark_green = window.validation_counts["Success"].palette().color(
+        QPalette.ColorRole.WindowText
+    )
     assert dark_green != green
-    assert window.validation_label.text() == text
+    assert table.item(0, 2).foreground().color() == dark_green
     window.close()
