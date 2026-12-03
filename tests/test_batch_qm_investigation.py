@@ -108,6 +108,12 @@ def test_batch_uses_cached_validation_and_qm_names_for_preview(
     assert "Ambiguous report names" in plan["F ambiguous"][4]
     assert plan["A complete"][5] == "ZIP Required"
     assert set(scanned) == {complete_folder, incomplete_folder}
+    assert window.backup_summary_label.text() == (
+        "Total selected projects: 6\n"
+        "Will Backup: 2 | Already Backed Up: 1 | "
+        "Backup Incomplete (included in Will Backup): 1 | Blocked: 3\n"
+        "Known destinations (projects): 2 | ZIP available for Will Backup: 1 / 2"
+    )
     window.close()
 
 
@@ -209,6 +215,7 @@ def test_preview_is_invalidated_by_selection_and_source_change(app, tmp_path):
 
     window.project_list.item(1).setSelected(True)
     assert window.backup_plan_table.rowCount() == 0
+    assert window.backup_summary_label.text().startswith("No backup summary.")
     window.batch_qm_button.click()
     assert table_rows(window.batch_qm_table)[1][2] == "Validation Failed"
     assert "not been validated" in table_rows(window.backup_plan_table)[1][4]
@@ -258,4 +265,36 @@ def test_shared_report_name_is_looked_up_only_once(app, tmp_path, monkeypatch):
         "Will Backup",
         "Will Backup",
     ]
+    window.close()
+
+
+def test_summary_counts_shared_destinations_per_project_and_excludes_skipped_zip(
+    app, tmp_path, monkeypatch
+):
+    source = tmp_path / "source"
+    first = make_project(source, "A", ["report"])
+    make_project(source, "B", ["report"])
+    window = MainWindow()
+    window.set_source_folder(source)
+    window.project_list.item(0).setSelected(True)
+    window.project_list.item(1).setSelected(True)
+    window.validate_selected_projects()
+    window.work_zip_service.create(first)
+    window.qm_destination_lookup.cached_qm_root = str(tmp_path)
+    monkeypatch.setattr(
+        window.qm_destination_lookup,
+        "lookup",
+        lambda name: QmDestinationLookupResult(
+            "Already Backed Up", matched_folders=("report",)
+        ),
+    )
+
+    window.batch_qm_button.click()
+
+    assert window.backup_summary_label.text() == (
+        "Total selected projects: 2\n"
+        "Will Backup: 0 | Already Backed Up: 2 | "
+        "Backup Incomplete (included in Will Backup): 0 | Blocked: 0\n"
+        "Known destinations (projects): 2 | ZIP available for Will Backup: 0 / 0"
+    )
     window.close()

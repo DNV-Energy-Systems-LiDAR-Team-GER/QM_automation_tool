@@ -325,6 +325,11 @@ class MainWindow(QMainWindow):
 
         preview_group = QGroupBox("Backup Plan Preview")
         preview_layout = QVBoxLayout(preview_group)
+        self.backup_summary_label = QLabel(
+            "No backup summary. Investigate selected projects first."
+        )
+        self.backup_summary_label.setWordWrap(True)
+        preview_layout.addWidget(self.backup_summary_label)
         self.backup_plan_table = QTableWidget(0, 6)
         self.backup_plan_table.setHorizontalHeaderLabels(
             ["Project Name", "Report Name", "Destination", "Decision", "Reason", "ZIP"]
@@ -398,6 +403,9 @@ class MainWindow(QMainWindow):
         self.batch_qm_table.setRowCount(0)
         self.backup_plan_table.setRowCount(0)
         self.batch_qm_status_label.setText("Batch investigation not current.")
+        self.backup_summary_label.setText(
+            "No backup summary. Investigate selected projects first."
+        )
 
     def invalidate_source_validation(self) -> None:
         self._source_generation += 1
@@ -435,6 +443,25 @@ class MainWindow(QMainWindow):
                 self.backup_plan_table.setItem(row, column, QTableWidgetItem(value))
         self.batch_qm_table.resizeColumnsToContents()
         self.backup_plan_table.resizeColumnsToContents()
+        will_backup = sum(result.decision == "Will Backup" for result in results)
+        already_backed_up = sum(
+            result.status == "Already Backed Up" for result in results
+        )
+        incomplete = sum(result.status == "Backup Incomplete" for result in results)
+        blocked = sum(result.decision == "Blocked" for result in results)
+        known_destinations = sum(result.destination is not None for result in results)
+        available_zips = sum(
+            result.decision == "Will Backup" and result.zip_status == "ZIP Available"
+            for result in results
+        )
+        self.backup_summary_label.setText(
+            f"Total selected projects: {len(results)}\n"
+            f"Will Backup: {will_backup} | Already Backed Up: {already_backed_up} | "
+            f"Backup Incomplete (included in Will Backup): {incomplete} | "
+            f"Blocked: {blocked}\n"
+            f"Known destinations (projects): {known_destinations} | "
+            f"ZIP available for Will Backup: {available_zips} / {will_backup}"
+        )
         self.batch_qm_status_label.setText(
             f"Batch results for {len(results)} selected project(s). Preview only."
         )

@@ -164,3 +164,11 @@ cannot be associated safely with a project and are treated as ZIP Required.
 The preview is a snapshot, not an authorization to write: external filesystem
 changes are not monitored, so a future backup operation must recheck its
 inputs and destination before making changes.
+
+The execution summary is computed from the same preview results without extra
+filesystem access. It counts selected projects, Will Backup, Already Backed Up,
+Backup Incomplete, and Blocked. Backup Incomplete is included in Will Backup,
+not a separate mutually exclusive decision. Known destinations are counted per
+project, even when projects share a folder; ZIP availability counts only
+projects marked Will Backup. The summary is cleared whenever the preview is
+invalidated and remains read-only.
